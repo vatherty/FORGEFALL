@@ -93,7 +93,8 @@ func _setup() -> bool:
 
 func _reset() -> void:
 	_mp.reset()
-	for a in ["move_forward", "move_back", "move_left", "move_right", "sprint"]:
+	for a in ["move_forward", "move_back", "move_left", "move_right", "sprint",
+			"fire", "grapple", "ads"]:
 		Input.action_release(a)
 
 
@@ -266,6 +267,138 @@ func _test_fire_drag() -> void:
 		_fail("menu stale drag", "aim leaked after menu")
 
 
+func _test_grapple_drag() -> void:
+	# Colin 2026-12-02: "you can grapple but then can't aim while
+	# grappling." The hook is hold-to-grapple (player.gd releases it
+	# when the action releases), so the holding finger must be able to
+	# drag-aim exactly like fire — the dual-touch law. Regression test
+	# for the missing _look_last seed on the grapple button.
+	_reset()
+	var g := _button("grapple")
+	var c: Vector2 = g["pos"] + g["size"] * 0.5
+	_touch_begin(3, c)
+	if not Input.is_action_pressed("grapple"):
+		_fail("grapple-drag/press", "grapple action not pressed on HOOK down")
+		return
+	_drag(3, c + Vector2(60, 25))
+	_drag(3, c + Vector2(90, 25))
+	var want := Vector2(90, 25) * GAIN
+	if _close(_mp.look_sum(), want) and Input.is_action_pressed("grapple"):
+		_pass("grapple-drag: holding finger aims while grapple stays held")
+	else:
+		_fail("grapple-drag", "look %s want %s, grapple held=%s" % [
+			_mp.look_sum(), want, Input.is_action_pressed("grapple")])
+	# A second finger's look also stays live during the swing.
+	var L := _vs * Vector2(0.62, 0.30)
+	_touch_begin(4, L)
+	_drag(4, L + Vector2(10, 0))
+	if _close(_mp.look_sum(), want + Vector2(10, 0) * GAIN):
+		_pass("grapple-drag: second-finger look live while grappling")
+	else:
+		_fail("grapple-drag/dual", "look sum %s" % _mp.look_sum())
+	_touch_end(4)
+	_touch_end(3)
+	if Input.is_action_pressed("grapple"):
+		_fail("grapple-drag/release", "grapple stuck after lift")
+	else:
+		_pass("grapple-drag: grapple releases on lift")
+
+
+func _test_fire_auto_ads() -> void:
+	# Colin 2026-12-02: touch fire must aim down sights by itself —
+	# one button, not fire + a separate ADS press. The dedicated ADS
+	# toggle keeps its own claim and is never stolen by fire.
+	_reset()
+	var f := _button("fire")
+	var c: Vector2 = f["pos"] + f["size"] * 0.5
+	_touch_begin(1, c)
+	if Input.is_action_pressed("fire") and Input.is_action_pressed("ads"):
+		_pass("fire-ads: fire press engages ADS")
+	else:
+		_fail("fire-ads/press", "fire=%s ads=%s" % [
+			Input.is_action_pressed("fire"), Input.is_action_pressed("ads")])
+	_drag(1, c + Vector2(-30, 10))
+	if not Input.is_action_pressed("ads"):
+		_fail("fire-ads/held", "ADS dropped during fire drag")
+	_touch_end(1)
+	if not Input.is_action_pressed("fire") and not Input.is_action_pressed("ads"):
+		_pass("fire-ads: release exits ADS with fire")
+	else:
+		_fail("fire-ads/release", "fire=%s ads=%s after lift" % [
+			Input.is_action_pressed("fire"), Input.is_action_pressed("ads")])
+	# Toggle-owned ADS survives a fire press/release cycle.
+	var a := _button("ads")
+	var ac: Vector2 = a["pos"] + a["size"] * 0.5
+	_touch_begin(2, ac)
+	_touch_end(2)
+	if not Input.is_action_pressed("ads"):
+		_fail("fire-ads/toggle", "ADS toggle did not latch")
+		return
+	_touch_begin(1, c)
+	_touch_end(1)
+	if Input.is_action_pressed("ads"):
+		_pass("fire-ads: toggle-owned ADS survives fire release")
+	else:
+		_fail("fire-ads/toggle-survive", "fire release killed toggle ADS")
+	# Toggling ADS off mid-fire: fire still owns ADS until it lifts.
+	_touch_begin(1, c)
+	_touch_begin(2, ac)
+	_touch_end(2)
+	if Input.is_action_pressed("ads"):
+		_pass("fire-ads: toggle-off mid-fire keeps fire-owned ADS")
+	else:
+		_fail("fire-ads/toggle-off", "toggle-off killed fire ADS mid-fire")
+	_touch_end(1)
+	if Input.is_action_pressed("ads"):
+		_fail("fire-ads/final", "ADS stuck after fire lift")
+	else:
+		_pass("fire-ads: ADS fully released at the end")
+
+
+func _test_button_follow() -> void:
+	# Colin 2026-12-02: the fire and grapple buttons should move with
+	# the dragging finger (floating buttons), clamped near home, and
+	# snap home on release. Layout home (d["pos"]) never changes.
+	_reset()
+	var f := _button("fire")
+	var home: Vector2 = f["pos"]
+	var size: Vector2 = f["size"]
+	var c: Vector2 = home + size * 0.5
+	_touch_begin(1, c)
+	_drag(1, c + Vector2(-80, 40))
+	var want_pos := (c + Vector2(-80, 40)) - size * 0.5
+	if _close((f["btn"] as Button).position, want_pos, 0.01):
+		_pass("follow/fire: button tracks the dragging finger")
+	else:
+		_fail("follow/fire", "btn at %s want %s" % [(f["btn"] as Button).position, want_pos])
+	_drag(1, c + Vector2(-600, 0))
+	var clamped := Vector2(c.x - 150.0, c.y) - size * 0.5
+	if _close((f["btn"] as Button).position, clamped, 0.01):
+		_pass("follow/fire: drift clamped to the follow radius")
+	else:
+		_fail("follow/fire-clamp", "btn at %s want %s" % [(f["btn"] as Button).position, clamped])
+	_touch_end(1)
+	if _close((f["btn"] as Button).position, home, 0.01):
+		_pass("follow/fire: snaps home on release")
+	else:
+		_fail("follow/fire-home", "btn at %s want home %s" % [(f["btn"] as Button).position, home])
+	var g := _button("grapple")
+	var ghome: Vector2 = g["pos"]
+	var gc: Vector2 = ghome + (g["size"] as Vector2) * 0.5
+	_touch_begin(3, gc)
+	_drag(3, gc + Vector2(50, -30))
+	var gwant: Vector2 = (gc + Vector2(50, -30)) - (g["size"] as Vector2) * 0.5
+	if _close((g["btn"] as Button).position, gwant, 0.01):
+		_pass("follow/grapple: button tracks the dragging finger")
+	else:
+		_fail("follow/grapple", "btn at %s want %s" % [(g["btn"] as Button).position, gwant])
+	_touch_end(3)
+	if _close((g["btn"] as Button).position, ghome, 0.01):
+		_pass("follow/grapple: snaps home on release")
+	else:
+		_fail("follow/grapple-home", "btn at %s want home %s" % [(g["btn"] as Button).position, ghome])
+
+
 func _test_placement_touch() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -350,6 +483,9 @@ func _process(_delta: float) -> bool:
 		_test_midpoint_cross()
 		_test_rapid_tap()
 		_test_fire_drag()
+		_test_grapple_drag()
+		_test_fire_auto_ads()
+		_test_button_follow()
 		_test_placement_touch()
 		_test_mobile_layout()
 		_test_menu_emulation()

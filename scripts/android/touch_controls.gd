@@ -4,6 +4,15 @@
 # Mobile HUD: dynamic left stick, independent look fingers, and fire-drag aim.
 # Gameplay uses action state; event-driven commands also receive InputEventAction.
 # Menu mouse emulation is owned by MouseCapture, never by the gameplay dispatcher.
+#
+# Dual-touch law (Colin): an action button must never kill the look drag.
+# FIRE and HOOK are hold-and-drag buttons: the finger that holds them can
+# also aim (their touches are seeded into _look_last, and _touch_move's
+# "btn" branch applies look deltas for seeded touches). Both buttons are
+# FLOATING: while their finger drags, the button visual follows it
+# (clamped near home) and snaps home on release. FIRE also auto-ADS:
+# holding fire presses "ads"; releasing fire releases it again unless
+# the dedicated ADS toggle owns it (see _btn_down / _btn_up).
 extends CanvasLayer
 
 #region TUNABLES
@@ -13,6 +22,9 @@ const JOY_DEADZONE := 0.15        # stick magnitude below this = no input
 const JOY_SPRINT_AT := 0.92       # stick magnitude >= this presses "sprint"
 const JOY_ZONE_FRAC := 0.40       # left 40% of screen starts the joystick
 const LOOK_GAIN := 0.0022        # radians of view per dragged pixel (matches player LOOK_SENS)
+const FOLLOW_RADIUS := 150.0      # px (at layout scale 1.0) a floating fire/hook
+                                  # button may drift from its home centre while
+                                  # its finger drags; snaps home on release
 const BTN_ALPHA := 0.55          # button background opacity
 const HINT_SHOW_SEC := 10.0      # first-time hints stay up this long, then fade
 const HINT_FADE_SEC := 1.0       # hint fade-out duration
@@ -45,6 +57,8 @@ var _joy_vec := Vector2.ZERO  # reused, no per-event allocs
 var _joy_touch := -1
 var _look_vec := Vector2.ZERO # reused
 var _ads_on := false
+var _fire_ads := false        # fire button currently owns the "ads" action
+var _ui_k := 1.0              # layout scale from _layout() (follow radius)
 
 var _player: Node = null
 var _sfx: Node = null
@@ -280,6 +294,7 @@ func _layout() -> void:
 	_view_size = vp_size
 	# Reference-sized action targets; never recursively shrink the controls.
 	var k := clampf(minf(vp_size.x / 1280.0, vp_size.y / 720.0), 0.65, 1.8)
+	_ui_k = k
 	_joy_radius = JOY_RADIUS * k
 	_joy_knob_size = JOY_KNOB * k
 	_joy_base.custom_minimum_size = Vector2.ONE * _joy_radius * 2.0
@@ -388,7 +403,15 @@ func _touch_begin(index: int, pos: Vector2) -> void:
 		if d["btn"].visible and rect.has_point(pos):
 			_touches[index] = "btn"
 			_btn_by_touch[index] = i
-			if d["id"] == "fire":
+			# Dual-touch law: FIRE and HOOK are hold-and-drag buttons —
+			# seed the look tracker so the holding finger can also aim
+			# (the "btn" branch of _touch_move applies deltas only for
+			# seeded touches). Fire got this first; grapple was missed,
+			# which is why aiming died for the whole grapple swing —
+			# the hook is hold-to-grapple (player.gd releases it when
+			# the action releases), so the holding finger IS the aim
+			# finger for the entire swing.
+			if d["id"] == "fire" or d["id"] == "grapple":
 				_look_last[index] = pos
 			_btn_down(d)
 			return
@@ -432,8 +455,40 @@ func _touch_move(index: int, pos: Vector2) -> void:
 				var last: Vector2 = _look_last[index]
 				_look_last[index] = pos
 				_apply_look(pos - last)
+			# Floating buttons: FIRE and HOOK follow their dragging
+			# finger (clamped near home) instead of staying bolted
+			# down while the finger slides off them. The hit rect in
+			# d["pos"] stays home-based — this touch is already
+			# captured, and the visual snaps home on release.
+			var bi := int(_btn_by_touch.get(index, -1))
+			if bi >= 0:
+				var bd: Dictionary = _btn_defs[bi]
+				if bd["id"] == "fire" or bd["id"] == "grapple":
+					_follow_btn(bd, pos)
 		# Buttons stay engaged even if the finger slides off.
 		# unknown index (stale drag): ignored.
+
+
+## Floating-button follow: move the button's visual centre toward the
+## finger, clamped to FOLLOW_RADIUS of its home centre and fully
+## on-screen. Only the Button node moves; d["pos"] (the hit rect and
+## layout home) never changes, and _restore_btn_pos() snaps it back.
+func _follow_btn(d: Dictionary, pos: Vector2) -> void:
+	var b: Button = d["btn"]
+	var size: Vector2 = d["size"]
+	var home_center: Vector2 = Vector2(d["pos"]) + size * 0.5
+	var off := pos - home_center
+	var max_off := FOLLOW_RADIUS * _ui_k
+	if off.length() > max_off:
+		off = off.normalized() * max_off
+	var center := home_center + off
+	center.x = clampf(center.x, size.x * 0.5, maxf(size.x * 0.5, _view_size.x - size.x * 0.5))
+	center.y = clampf(center.y, size.y * 0.5, maxf(size.y * 0.5, _view_size.y - size.y * 0.5))
+	b.position = center - size * 0.5
+
+
+func _restore_btn_pos(d: Dictionary) -> void:
+	(d["btn"] as Button).position = d["pos"]
 
 
 func _touch_end(index: int) -> void:
@@ -528,6 +583,13 @@ func _btn_down(d: Dictionary) -> void:
 		"hold":
 			b.modulate = Color(1.35, 1.35, 1.35)
 			Input.action_press(StringName(d["action"]), 1.0)
+			if d["id"] == "fire":
+				# Fire auto-ADS (touch only): one button, not fire +
+				# a separate ADS press. Fire OWNS the ads action until
+				# it is released; the ADS toggle keeps its own claim
+				# via _ads_on (see _btn_up / the toggle branch below).
+				_fire_ads = true
+				_set_action_strength("ads", 1.0)
 		"event":
 			var press := InputEventAction.new()
 			press.action = d["action"]
@@ -539,7 +601,9 @@ func _btn_down(d: Dictionary) -> void:
 		"toggle":
 			_ads_on = not _ads_on
 			b.button_pressed = _ads_on
-			_set_action_strength("ads", 1.0 if _ads_on else 0.0)
+			# Toggling ADS off mid-fire must not kill fire's auto-ADS;
+			# fire still owns the action until it is released.
+			_set_action_strength("ads", 1.0 if (_ads_on or _fire_ads) else 0.0)
 		"mic":
 			b.modulate = Color(1.35, 1.35, 1.35)
 			_speech.listen(_on_voice_text)
@@ -557,6 +621,13 @@ func _btn_up(d: Dictionary) -> void:
 		"hold", "tap":
 			b.modulate = Color.WHITE
 			Input.action_release(StringName(d["action"]))
+			if d["id"] == "fire" and _fire_ads:
+				# Fire releases its auto-ADS — unless the dedicated
+				# ADS toggle is latched on, in which case ADS belongs
+				# to the toggle and stays.
+				_fire_ads = false
+				if not _ads_on:
+					Input.action_release("ads")
 		"toggle":
 			pass  # stays latched until tapped again
 		"mic":
@@ -566,6 +637,9 @@ func _btn_up(d: Dictionary) -> void:
 			# for CONFIRM. SpeechInput handles its own lifecycle.
 			if _speech != null and _speech.has_method("end_ptt"):
 				_speech.call("end_ptt")
+	# Floating buttons snap home when their last finger lifts.
+	if d["id"] == "fire" or d["id"] == "grapple":
+		_restore_btn_pos(d)
 
 
 func _click_feedback() -> void:
@@ -633,9 +707,12 @@ func _release_all() -> void:
 	# Safety: never leave a stuck action if the layer is muted mid-gesture.
 	if _joy_touch != -1:
 		_release_joy()
+	_fire_ads = false
 	for d in _btn_defs:
 		var b: Button = d["btn"]
 		b.modulate = Color.WHITE
+		if d["id"] == "fire" or d["id"] == "grapple":
+			_restore_btn_pos(d)
 		if String(d["mode"]) == "toggle":
 			_ads_on = false
 			b.button_pressed = false

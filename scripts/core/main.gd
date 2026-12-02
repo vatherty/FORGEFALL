@@ -429,10 +429,14 @@ func _fail_deploy(message: String) -> void:
 	quit_to_menu()
 
 
-## Warmup settle (deploy stage 0): give the web warmup up to ~3 s of
-## wall clock to finish its shader/pool pass, then cancel it — its
-## SubViewport room (11 lights) must NOT render alongside the map load,
-## and its emitters must not tick against the spawning match.
+## Warmup settle (deploy stage 0): wait for the web warmup to FINISH
+## its shader/pool pass — the loading screen is up precisely so this
+## cost is paid here instead of on the first shot (Colin, 2026-12-02:
+## the old 3 s cap cancelled a slow warmup mid-pass and threw the
+## remaining coverage away). 30 s is a hang guard only: past it we
+## cancel, because the SubViewport room (11 lights) must NOT render
+## alongside the map load and its emitters must not tick against the
+## spawning match.
 func _settle_warmup() -> void:
 	var w := _warmup
 	if w == null or not is_instance_valid(w):
@@ -442,7 +446,7 @@ func _settle_warmup() -> void:
 		_warmup = null
 		return
 	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 3000:
+	while Time.get_ticks_msec() - t0 < 30000:
 		await get_tree().process_frame
 		if not is_instance_valid(w):
 			_warmup = null

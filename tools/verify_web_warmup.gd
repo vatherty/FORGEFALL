@@ -70,6 +70,40 @@ func _assert_done() -> void:
 		_pass("pools: TracerPool instance built")
 	else:
 		_fail("pools", "TracerPool instance missing after warmup")
+	# Coverage (2026-12-02 extension): every first-shot / first-effect
+	# item must have been DRAWN by the warmup, not just built. The
+	# runner records one entry per item in `warmed`.
+	var warmed: Array = _w.get("warmed")
+	var markers := ["pools", "palette", "enemy_materials", "enemy_tracer",
+		"emitters", "tracer", "impact_puff", "fireball", "muzzle_flash",
+		"shell", "portal", "grapple", "map_material", "screen_fx"]
+	var missing: Array = []
+	for m in markers:
+		if not warmed.has(m):
+			missing.append(m)
+	if missing.is_empty():
+		_pass("coverage: all %d effect markers warmed" % markers.size())
+	else:
+		_fail("coverage", "missing markers: %s" % str(missing))
+	# Runtime load(), NOT a compile-time Arsenal reference: WeaponBase
+	# references the Sfx autoload, which does not exist yet when this
+	# --script runner compiles (the deploy suite documents the same trap).
+	var ids: Array = (load("res://scripts/weapons/arsenal.gd")
+		as GDScript).call("all_weapon_ids")
+	var weapons_missing: Array = []
+	for id in ids:
+		if not warmed.has("weapon:" + id):
+			weapons_missing.append(id)
+	if weapons_missing.is_empty():
+		_pass("coverage: all %d weapons fired (visual pass)" % ids.size())
+	else:
+		_fail("coverage", "weapons not warmed: %s" % str(weapons_missing))
+	# The warmup's enemy tracer pool must not stay registered as the
+	# static instance (WaveManager's own pool owns it in a match).
+	if EnemyTracerPool.instance == null:
+		_pass("cleanup: EnemyTracerPool static cleared")
+	else:
+		_fail("cleanup", "EnemyTracerPool.instance still points at the warmup pool")
 	# Throwaway room + overlay are gone (no per-frame cost after load).
 	# NOTE: tweens need a frame to finish; allow a few extra pumps.
 	if root.get_node_or_null("WarmupRoom") == null:
