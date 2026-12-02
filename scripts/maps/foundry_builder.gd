@@ -47,6 +47,7 @@ func _ready() -> void:
 	_rng.seed = MAP_SEED
 	_unit_box = BoxMesh.new()
 	_unit_box.size = Vector3.ONE
+	default_surface = "metal"  # footstep surface: map default (Item 8)
 
 	_build_environment(0.009, Vector3(-12, -36, 0), "foundry")  # slightly hazier than Dustline: interior air; sun aimed at the Qwantani photo sun (az 36, el 6 -> pitch clamped to 12)
 	_build_ground()
@@ -117,10 +118,11 @@ func _build_mezzanine() -> void:
 			_solid(Vector3(px, 1.5, pz), Vector3(0.5, 3.0, 0.5))
 	# Stair steps up the +x side: 1 m rises to the 3 m deck.
 	_v(Vector3(10.1, 0.5, -17), Vector3(1.4, 1.0, 2.0), C_CONCRETE_D)
-	_solid(Vector3(10.1, 0.5, -17), Vector3(1.4, 1.0, 2.0))
+	# Plan-50 item 12: concrete steps on a metal-default map.
+	_solid(Vector3(10.1, 0.5, -17), Vector3(1.4, 1.0, 2.0), false, 0.0, "concrete")
 	_nav_boxes.append([Vector3(10.1, 1.0, -17), Vector3(1.4, 0.2, 2.0)])
 	_v(Vector3(8.7, 1.0, -17), Vector3(1.4, 2.0, 2.0), C_CONCRETE)
-	_solid(Vector3(8.7, 1.0, -17), Vector3(1.4, 2.0, 2.0))
+	_solid(Vector3(8.7, 1.0, -17), Vector3(1.4, 2.0, 2.0), false, 0.0, "concrete")
 	_nav_boxes.append([Vector3(8.7, 2.0, -17), Vector3(1.4, 0.2, 2.0)])
 	# Parapet on the north / south / west deck edges (+x stays open for stairs).
 	_v(Vector3(0, 3.3, -19.9), Vector3(16.3, 0.6, 0.2), C_STEEL)
@@ -185,7 +187,7 @@ func _build_workshop() -> void:
 func _build_covers() -> void:
 	for bp in [Vector3(-14, 0, -14), Vector3(14, 0, -14),
 			Vector3(-14, 0, 14), Vector3(14, 0, 14)]:
-		_cover(Vector3i(3, 4, 3), PAL_BARREL, 30.0, bp, _rng.randf_range(0, TAU))
+		_cover(Vector3i(3, 4, 3), PAL_BARREL, 30.0, bp, _rng.randf_range(0, TAU), "explosion_barrel")
 	for cp in [Vector3(5, 0, 2), Vector3(-5, 0, -8), Vector3(-3, 0, 15)]:
 		_cover(Vector3i(4, 4, 4), PAL_CRATE, 45.0, cp, _rng.randf_range(0, TAU))
 	for bp in [[Vector3(0, 0, 8), 0.0], [Vector3(-7, 0, 0), PI * 0.5],

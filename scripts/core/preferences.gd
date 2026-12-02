@@ -5,6 +5,12 @@ const PATH := "user://forge_settings.cfg"
 const DEFAULTS := {
 	"sensitivity": 1.0, "touch_sensitivity": 1.0, "ads_sensitivity": 0.45,
 	"invert_y": false, "fov": 90.0, "master_vol": 0.9, "music_vol": 0.7,
+	# Plan-50 #27/#28/#29: accessibility + palette prefs. Defaults preserve
+	# current behaviour exactly (hold-to-sprint/crouch, full camera
+	# motion, standard team colours). team_palette contract (HUD worker):
+	# 0 = standard, 1 = colourblind-safe.
+	"toggle_sprint": false, "toggle_crouch": false,
+	"camera_motion": 1.0, "team_palette": 0,
 	"sfx_vol": 1.0, "ui_vol": 1.0, "quality": 2, "vsync": true,
 	"fullscreen": false, "haptics": true, "touch_opacity": 0.8,
 	"effects_enabled": false, "effects_look": 0, "effects_strength": 0.65,
@@ -47,6 +53,21 @@ func change(key: String, value: Variant) -> Error:
 func reset() -> Error:
 	values = DEFAULTS.duplicate()
 	return change("sensitivity", DEFAULTS.sensitivity)
+
+## Plan-50 #25: restore ONLY the given keys to DEFAULTS (per-tab reset).
+## Keys not in DEFAULTS are ignored; apply + save happen once through
+## change(), exactly like the global reset path.
+func reset_keys(keys: Array) -> Error:
+	var valid: Array[String] = []
+	for key in keys:
+		var name := str(key)
+		if DEFAULTS.has(name) and not valid.has(name):
+			valid.append(name)
+	if valid.is_empty():
+		return ERR_INVALID_PARAMETER
+	for name in valid:
+		values[name] = DEFAULTS[name]
+	return change(valid[0], DEFAULTS[valid[0]])
 
 func apply() -> void:
 	var effects := get_node_or_null("/root/ScreenEffects")

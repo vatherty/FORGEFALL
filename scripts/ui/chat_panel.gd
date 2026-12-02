@@ -43,7 +43,7 @@ const _MISSING_GENERATE_ERROR := "Creation from chat is unavailable — the gene
 
 var _session: ChatSession = null
 var _creator: ModCreator = null
-var _messages_scroll: ScrollContainer
+var _messages_scroll: MarginContainer
 var _messages_list: VBoxContainer
 var _chips_row: FlowContainer
 var _input: LineEdit
@@ -62,6 +62,7 @@ var _bubble_seq := 0
 func _ready() -> void:
 	StencilStyle.install_menu(self)
 	_build()
+	UiScale.prepare_menu(self)
 
 
 ## Wires the panel to the menu-owned session + creator. The menu passes
@@ -144,11 +145,7 @@ func _build() -> void:
 	var small_font := StencilStyle.menu_font(16, vp)
 	add_theme_constant_override("separation", 8)
 	# Message list (expands to fill the tab).
-	_messages_scroll = ScrollContainer.new()
-	_messages_scroll.name = "MessagesScroll"
-	_messages_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_messages_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_messages_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_messages_scroll = UiScale.page("MessagesScroll")
 	add_child(_messages_scroll)
 	_messages_list = VBoxContainer.new()
 	_messages_list.name = "MessagesList"
@@ -297,11 +294,15 @@ func _add_bubble(role: String, text: String) -> void:
 
 
 func _scroll_to_bottom() -> void:
-	if _messages_scroll == null:
+	# One screen, no scrolling (2026-12-02): keep only the newest
+	# bubbles that fit the chat tab; older ones stay in the session
+	# history, they just leave the visible page.
+	if _messages_list == null:
 		return
-	var bar := _messages_scroll.get_v_scroll_bar()
-	if bar != null:
-		_messages_scroll.scroll_vertical = int(bar.max_value)
+	while _messages_list.get_child_count() > 8:
+		var oldest := _messages_list.get_child(0)
+		_messages_list.remove_child(oldest)
+		oldest.queue_free()
 
 
 func _set_waiting(waiting: bool) -> void:

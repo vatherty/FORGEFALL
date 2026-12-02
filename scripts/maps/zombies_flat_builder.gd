@@ -54,6 +54,7 @@ func _ready() -> void:
 	_rng.seed = MAP_SEED
 	_unit_box = BoxMesh.new()
 	_unit_box.size = Vector3.ONE
+	default_surface = "concrete"  # footstep surface: map default (Item 8)
 
 	_build_environment(0.006, Vector3(-34, 11, 0), "zombies_night")  # zombies is a night map: real Rogland night photo (Milky Way + stars); dim blue light aimed at its brightest region (az -11, el 34) as the moon stand-in
 	_build_ground()

@@ -263,6 +263,48 @@ func get_weapon_display_name(weapon_id: String) -> String:
 	return str(MIRROR_WEAPONS.get(weapon_id, weapon_id))
 
 
+## Effective weapon weight for display (Stage E, Item 7): the SAME value
+## WeaponBase.setup() derives the feel wave from — the Arsenal stats
+## "weight" when it is numeric, else WeaponBase.WEIGHT_DEFAULT, exactly
+## the fallback setup() applies to hand-built Forge/mod dicts that carry
+## no "weight" (and to an explicit null / non-numeric weight). Unknown
+## ids and an unavailable Arsenal also land on WEIGHT_DEFAULT, so the
+## picker always has a number to show — never a crash or a blank.
+func get_weapon_weight(weapon_id: String) -> float:
+	var script: GDScript = _arsenal()
+	if script != null:
+		var stats: Variant = script.call("get_stats", weapon_id)
+		if stats is Dictionary:
+			var raw: Variant = (stats as Dictionary).get("weight", WeaponBase.WEIGHT_DEFAULT)
+			if raw is float or raw is int:
+				return float(raw)
+	return WeaponBase.WEIGHT_DEFAULT
+
+
+## Mirror of player.gd's WEIGHT_SPEED_PENALTY (top-speed fraction lost
+## at weight_norm 1). player.gd has no class_name, so the value is
+## mirrored here like MIRROR_WEAPONS mirrors Arsenal; verify_feel_wave
+## pins the real chain (LMG sprint 11.0 x 0.78 = 8.58).
+const WEIGHT_SPEED_PENALTY := 0.22
+
+
+## Effective ground-speed multiplier for a weapon (Plan-50 item 22):
+## the SAME derivation the player applies — WeaponBase.setup() derives
+## weight_norm = clamp((weight - WEIGHT_MIN) / (WEIGHT_MAX -
+## WEIGHT_MIN), 0, 1) from the weight, and player.set_weapon_weight()
+## turns it into _weapon_speed_mult = 1.0 - WEIGHT_SPEED_PENALTY *
+## weight_norm, which scales BOTH walk and sprint ground speed (so
+## this is the headline ground-movement multiplier, not a viewmodel
+## effect). Fallback semantics mirror get_weapon_weight exactly:
+## unknown / mod / weight-less ids derive from WEIGHT_DEFAULT (5.0),
+## giving 1.0 - 0.22 * 0.3125 = 0.93125. Display only.
+func get_weapon_speed_mult(weapon_id: String) -> float:
+	var weight_norm := clampf(
+		(get_weapon_weight(weapon_id) - WeaponBase.WEIGHT_MIN)
+		/ (WeaponBase.WEIGHT_MAX - WeaponBase.WEIGHT_MIN), 0.0, 1.0)
+	return 1.0 - WEIGHT_SPEED_PENALTY * weight_norm
+
+
 ## Label for a stored forge_preset prompt ("" -> "None", unknown -> itself).
 func get_forge_preset_label(prompt: String) -> String:
 	if prompt.is_empty():

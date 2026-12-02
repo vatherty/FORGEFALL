@@ -203,7 +203,9 @@ func _start_wave(n: int) -> void:
 	# Goal 2: wave horn — one-shot, once per wave start. (Brute spawns
 	# play their own juggernaut horn later; that is a separate event.)
 	Sfx.play_2d("wave_horn")
-	_announce("WAVE %d" % n)
+	# Plan-50 item 18: the wave-start banner names the incoming wave's
+	# headline threat, derived from the queue just built.
+	_announce(wave_headline(n, _spawn_queue))
 	if n % 5 == 0:
 		_announce("!! JUGGERNAUT INBOUND !!")
 	if n % 8 == 0:
@@ -245,6 +247,27 @@ func _build_queue(n: int) -> Array[Dictionary]:
 		q.append({"type": "warlord", "creature_type": ""})  # boss: exactly one, every 8th wave
 	q.shuffle()
 	return q
+
+
+## Plan-50 item 18: wave-start banner headline from the built queue's
+## composition. Simple threshold rules, first match wins: a queued
+## Warlord headlines its boss wave; 2+ bulwarks are a shield wall (they
+## cap at 3 per wave, so 2 is already a wall); 4+ rushers are a rusher
+## wave (only reachable pre-bulwark-waves — w9 — since bulwarks take
+## priority from w10). Anything else is a plain wave banner. Static +
+## queue-injected so verifiers can exercise the mapping directly.
+static func wave_headline(n: int, queue: Array) -> String:
+	var counts := {}
+	for entry in queue:
+		var t := str((entry as Dictionary).get("type", ""))
+		counts[t] = int(counts.get(t, 0)) + 1
+	if int(counts.get("warlord", 0)) > 0:
+		return "WAVE %d — WARLORD INBOUND" % n
+	if int(counts.get("bulwark", 0)) >= 2:
+		return "WAVE %d — SHIELD WALL" % n
+	if int(counts.get("rusher", 0)) >= 4:
+		return "WAVE %d — RUSHERS" % n
+	return "WAVE %d" % n
 
 
 func on_enemy_died(_enemy: EnemyBase) -> void:

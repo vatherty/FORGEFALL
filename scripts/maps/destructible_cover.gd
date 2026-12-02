@@ -24,8 +24,10 @@
 #     map.add_child(c)                 # _ready() builds mesh + collision
 #
 # On fracture: hides itself, disables collision, fires
-# DebrisPool.burst() with its palette, plays "cover_break" via Sfx if the
-# autoload exists, leaves group "cover", and queue_frees.
+# DebrisPool.burst() with its palette, plays break_sound_id via Sfx if the
+# autoload exists ("cover_break" by default; barrel covers pass
+# "explosion_barrel" so a destroyed barrel sounds like a detonation),
+# leaves group "cover", and queue_frees.
 class_name DestructibleCover
 extends StaticBody3D
 
@@ -34,6 +36,7 @@ extends StaticBody3D
 @export var vox_size: Vector3i = Vector3i(4, 4, 4)
 @export var pitch: float = 0.25
 @export var palette: Array[Color] = [Color("9a958c"), Color("847f76")]
+@export var break_sound_id: String = "cover_break"
 @export var debris_speed: float = 5.0
 @export var debris_count: int = 14
 @export var headshot_mult: float = 1.5
@@ -79,7 +82,7 @@ func fracture(_at_position: Vector3 = Vector3.ZERO) -> void:
 	DebrisPool.burst(center, palette, debris_count, debris_speed)
 	var sfx := get_node_or_null("/root/Sfx")
 	if sfx != null and sfx.has_method("play_3d"):
-		sfx.play_3d("cover_break", center)
+		sfx.play_3d(break_sound_id, center)
 	if _mi != null:
 		_mi.visible = false
 	set_deferred("collision_layer", 0)

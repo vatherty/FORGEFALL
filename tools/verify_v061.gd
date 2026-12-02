@@ -381,24 +381,27 @@ func _touch_button(id: String) -> Button:
 
 
 func _check_scroll_reachable(tag: String) -> void:
-	# The outer ContentScroll is the first ScrollContainer under Root;
-	# its content VBox must contain UNDO LAST + the DeepSeek key row, and
-	# scrolling to max must bring UNDO LAST fully into the viewport.
+	# UPDATED 2026-12-02 (Colin's one-screen ruling): the outer
+	# ContentScroll is now a UiScale.page() (MarginContainer, same node
+	# name), not a ScrollContainer. Its content VBox must contain UNDO
+	# LAST + the DeepSeek key row, and UNDO LAST must be fully inside
+	# the page rect with NO scrolling.
 	var panel := _menu.get("_panel") as PanelContainer
-	var content_scroll: ScrollContainer = null
+	var content_page: Control = null
 	var content_box: VBoxContainer = null
 	for c in panel.get_children():
 		if c is VBoxContainer:  # Root box
 			for cc in (c as VBoxContainer).get_children():
-				if cc is ScrollContainer and content_scroll == null:
-					content_scroll = cc as ScrollContainer
-	if content_scroll == null:
-		_check(false, "%s: outer ContentScroll exists" % tag)
+				if cc is Control and cc.name == "ContentScroll" and content_page == null:
+					content_page = cc as Control
+	_check(content_page != null and not (content_page is ScrollContainer),
+		"%s: outer ContentScroll page exists (not a ScrollContainer)" % tag)
+	if content_page == null:
 		return
-	if content_scroll.get_child_count() > 0:
-		content_box = content_scroll.get_child(0) as VBoxContainer
+	if content_page.get_child_count() > 0:
+		content_box = content_page.get_child(0) as VBoxContainer
 	if content_box == null:
-		_check(false, "%s: scroll content VBox exists" % tag)
+		_check(false, "%s: page content VBox exists" % tag)
 		return
 	var undo := _menu.get("_undo_button") as Button
 	var key_row := _menu.get("_key_row") as HBoxContainer
@@ -408,17 +411,16 @@ func _check_scroll_reachable(tag: String) -> void:
 	# fraction of a pixel (observed 0.4px on tab grids) — that is not
 	# user-visible clipping, so exact Rect2.encloses is too strict.
 	_check(undo != null and _rect_within(undo.get_global_rect(), box_rect, TOL),
-		"%s: UNDO LAST inside scroll content (undo %s, content %s)"
+		"%s: UNDO LAST inside page content (undo %s, content %s)"
 		% [tag, undo.get_global_rect() if undo != null else Rect2(),
 			box_rect])
 	_check(key_row != null and _rect_within(key_row.get_global_rect(), box_rect, TOL),
-		"%s: DeepSeek key row inside scroll content" % tag)
-	var scroll_rect := content_scroll.get_global_rect()
-	var max_scroll := _effective_max_scroll(content_scroll)
-	var undo_bottom := undo.get_global_rect().end.y
-	_check(undo_bottom - max_scroll <= scroll_rect.end.y + TOL,
-		"%s: UNDO LAST reachable at max scroll (bottom %.1f - max %.1f <= viewport bottom %.1f)"
-		% [tag, undo_bottom, max_scroll, scroll_rect.end.y])
+		"%s: DeepSeek key row inside page content" % tag)
+	var page_rect := content_page.get_global_rect()
+	var undo_bottom := undo.get_global_rect().end.y if undo != null else 0.0
+	_check(undo != null and undo_bottom <= page_rect.end.y + TOL,
+		"%s: UNDO LAST visible without scrolling (bottom %.1f <= page bottom %.1f)"
+		% [tag, undo_bottom, page_rect.end.y])
 
 
 # ------------------------------------------------------------------ clipping

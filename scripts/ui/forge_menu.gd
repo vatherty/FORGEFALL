@@ -92,6 +92,9 @@ var _pending_ghost_spec := {}
 var _code_build_button: Button
 var _code_copy_button: Button
 var _undo_button: Button
+## Plan-50 #24: one-action re-apply of the last successful build.
+## Hidden until Forge.has_last_build() — never visible-but-broken.
+var _reapply_button: Button
 var _toast_label: Label
 var _key_input: LineEdit
 var _key_status: Label
@@ -146,7 +149,7 @@ var _prompt_row: HBoxContainer
 var _key_row: HBoxContainer
 var _key_label: Label
 var _hist_title: Label
-var _hist_scroll: ScrollContainer
+var _hist_scroll: MarginContainer
 var _footer_box: HBoxContainer
 var _save_key_button: Button
 var _clear_key_button: Button
@@ -155,7 +158,7 @@ var _menu_buttons: Array[Button] = []
 # v0.7 MODS TAB: rows are rebuilt by _refresh_mods(); _mods_rows holds the
 # per-mod row wrappers so _apply_scale() can re-size them after a rebuild.
 var _mods_list: VBoxContainer
-var _mods_scroll: ScrollContainer
+var _mods_scroll: MarginContainer
 var _mods_path_label: Label
 var _mods_rescan_button: Button
 var _class_label: Label
@@ -231,10 +234,7 @@ func _build() -> void:
 	# Everything below the header lives in ONE outer ScrollContainer so
 	# the bottom rows (DeepSeek key row, UNDO LAST, hint line) stay
 	# reachable on short screens instead of clipping off the panel.
-	var content_scroll := ScrollContainer.new()
-	content_scroll.name = "ContentScroll"
-	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var content_scroll := UiScale.page("ContentScroll")
 	root.add_child(content_scroll)
 	var content := VBoxContainer.new()
 	content.name = "Content"
@@ -257,12 +257,10 @@ func _build() -> void:
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(_tabs)
 	for tab_name in ["Build", "Weapons", "Events", "Killstreaks"]:
-		var scroll := ScrollContainer.new()
-		scroll.name = tab_name
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		var scroll := UiScale.page(tab_name)
 		_tabs.add_child(scroll)
 		var grid := GridContainer.new()
-		grid.columns = 3
+		grid.columns = 4  # 4 across (was 3): fewer rows, tab fits one screen at 1280x800
 		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scroll.add_child(grid)
 		_grids.append(grid)
@@ -378,13 +376,24 @@ func _build() -> void:
 	hist_title.text = "RECENT — TAP TO RE-SEND"
 	content.add_child(hist_title)
 	_hist_title = hist_title
-	var hist_scroll := ScrollContainer.new()
-	hist_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var hist_scroll := UiScale.page()
 	content.add_child(hist_scroll)
 	_hist_scroll = hist_scroll
 	_history_list = VBoxContainer.new()
 	_history_list.name = "HistoryList"
 	hist_scroll.add_child(_history_list)
+
+	# Plan-50 #24: re-apply the last successful build in one tap. It
+	# re-runs the stored spec through Forge.reapply_last_build (the
+	# normal build path — gates, validation, ForgeBuilder), and stays
+	# hidden until a build has succeeded (see _refresh_reapply_visibility).
+	_reapply_button = Button.new()
+	_reapply_button.name = "ReapplyLastButton"
+	_reapply_button.text = "RE-APPLY LAST BUILD"
+	_reapply_button.visible = false
+	StencilStyle.style_button(_reapply_button)
+	_reapply_button.pressed.connect(_on_reapply_pressed)
+	content.add_child(_reapply_button)
 
 	# Shareable build codes: paste a code to rebuild the exact spec it
 	# encodes, or copy the last successful build's code to send to a
@@ -480,7 +489,7 @@ func _build() -> void:
 	_advanced_details.name = "AdvancedDetails"
 	_advanced_details.visible = false
 	content.add_child(_advanced_details)
-	for node in [_make_panel, placed_title, _placed_list, _history_search_input, _hist_title, _hist_scroll, code_row, key_row, _key_status]:
+	for node in [_make_panel, placed_title, _placed_list, _history_search_input, _hist_title, _hist_scroll, _reapply_button, code_row, key_row, _key_status]:
 		node.reparent(_advanced_details)
 	var more := Button.new()
 	more.name = "ForgeDetailsButton"
@@ -600,7 +609,7 @@ func _apply_scale() -> void:
 	if _make_history_title != null:
 		StencilStyle.apply_body(_make_history_title, StencilStyle.menu_font(17, vp), StencilStyle.GOLD, 2)
 	for grid in _grids:
-		grid.columns = 3 if vp.x >= 1100 else 2
+		grid.columns = 4 if vp.x >= 1100 else 2  # 4 across: tab fits one screen
 		grid.add_theme_constant_override("h_separation", int(UiScale.scaled_size(10, vp)))
 		grid.add_theme_constant_override("v_separation", int(UiScale.scaled_size(10, vp)))
 	for b in _menu_buttons:
@@ -662,6 +671,9 @@ func _apply_scale() -> void:
 	if _undo_button != null:
 		_undo_button.custom_minimum_size = Vector2(UiScale.scaled_size(180, vp), UiScale.scaled_size(56, vp))
 		_undo_button.add_theme_font_size_override("font_size", StencilStyle.menu_font(20, vp))
+	if _reapply_button != null:
+		_reapply_button.custom_minimum_size = Vector2(0, UiScale.scaled_size(56, vp))
+		_reapply_button.add_theme_font_size_override("font_size", StencilStyle.menu_font(20, vp))
 	if _toast_label != null:
 		StencilStyle.apply_body(_toast_label, StencilStyle.menu_font(18, vp), StencilStyle.TEXT, 2)
 
@@ -703,6 +715,7 @@ func open() -> void:
 	_wire_forge()
 	_refresh_budget()
 	_refresh_undo_visibility()
+	_refresh_reapply_visibility()
 	_refresh_history()
 	_refresh_make_history()
 	_refresh_key_status()
@@ -719,7 +732,10 @@ func open() -> void:
 	# route into an edit field, and a gamepad player gets D-pad tab
 	# switching + Confirm with no mouse. Without any focus owner,
 	# controller nav in the Forge menu is dead.
-	_prompt_input.focus_mode = Control.FOCUS_CLICK
+	# 2026-12-02: controller must reach EVERY control incl. text fields
+	# (Colin's ruling overrides the old FOCUS_CLICK-only rule); initial
+	# focus still goes to the tab bar, never a text field.
+	UiScale.prepare_menu(self)
 	if _tabs != null:
 		var tab_bar := _tabs.get_tab_bar()
 		if tab_bar != null:
@@ -796,6 +812,18 @@ func _on_voice_text(text: String) -> void:
 func _on_history_pressed(prompt: String) -> void:
 	# History entries re-submit directly (the tap IS the confirm).
 	_submit_prompt(prompt)
+
+
+func _on_reapply_pressed() -> void:
+	# Plan-50 #24: one tap re-runs the last successful build spec via
+	# the manager's normal build path. The outcome (success or a gate
+	# refusal like cooldown) arrives via forge_result -> toast.
+	var forge := _get_forge()
+	if forge == null or not forge.has_method("reapply_last_build"):
+		_show_toast("Re-apply is not available yet.")
+		return
+	forge.call("reapply_last_build")
+	_play("ui_click")
 
 
 func _on_undo_pressed() -> void:
@@ -1239,6 +1267,17 @@ func _refresh_undo_visibility() -> void:
 	_undo_button.visible = forge != null and forge.has_method("undo_last")
 
 
+## Plan-50 #24: the RE-APPLY button exists only when there IS a last
+## successful build to re-apply — hidden (not disabled-but-dead) when
+## the history is empty or the backend predates has_last_build().
+func _refresh_reapply_visibility() -> void:
+	if _reapply_button == null:
+		return
+	var forge := _get_forge()
+	_reapply_button.visible = forge != null and forge.has_method("has_last_build") \
+		and bool(forge.call("has_last_build"))
+
+
 func _refresh_history() -> void:
 	for child in _history_list.get_children():
 		child.queue_free()
@@ -1334,6 +1373,7 @@ static func is_make_fallback_message(message: String) -> bool:
 func _on_forge_result(success: bool, message: String) -> void:
 	_show_toast(message)
 	_refresh_budget()
+	_refresh_reapply_visibility()
 	_refresh_history()
 	_play("forge_success" if success else "forge_fail")
 	# v0.5.12 UNIFIED FORGE fallback: the pipeline didn't know the
@@ -1396,9 +1436,7 @@ const LOADOUT_PRESETS := {
 # the Forge cooldown. The Forge-prompt path ("make me a rogue")
 # goes through the pipeline instead — same end state, both live.
 func _build_class_tab() -> void:
-	var scroll := ScrollContainer.new()
-	scroll.name = "Class"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := UiScale.page("Class")
 	_tabs.add_child(scroll)
 	var box := VBoxContainer.new()
 	box.name = "ClassBox"
@@ -1466,9 +1504,7 @@ func _refresh_class_tab() -> void:
 
 
 func _build_loadouts_tab() -> void:
-	var scroll := ScrollContainer.new()
-	scroll.name = "Loadouts"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := UiScale.page("Loadouts")
 	_tabs.add_child(scroll)
 	var box := VBoxContainer.new()
 	box.name = "LoadoutsBox"
@@ -1630,11 +1666,8 @@ func _build_mods_tab() -> void:
 	StencilStyle.apply_body(hint, StencilStyle.menu_font(17, _vp_size()), StencilStyle.TEXT_DIM, 2)
 	rescan_row.add_child(hint)
 	# Create-Mod lives in the standalone Mod Creator menu (main menu -> CREATE A MOD).
-	_mods_scroll = ScrollContainer.new()
-	_mods_scroll.name = "ModsScroll"
+	_mods_scroll = UiScale.page("ModsScroll")
 	_mods_scroll.custom_minimum_size.y = 120
-	_mods_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_mods_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(_mods_scroll)
 	_mods_list = VBoxContainer.new()
 	_mods_list.name = "ModsList"

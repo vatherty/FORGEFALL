@@ -73,10 +73,16 @@ func _on_activated() -> void:
 	state = State.SPAWN
 	_t = 0.0
 	_fire_t = randf_range(0.6, 1.4)
+	_strafe_dir = 1.0  # item 30 audit: was never reset on recycle
 	_strafe_t = 0.0
 	_aim_t = 0.0
+	_peek_phase_t = 0.0
+	_peeking = false
 	_peek_count = 0
 	_cover_node = null
+	_cover_pos = Vector3.ZERO
+	_flank_pos = Vector3.ZERO
+	_flank_side = 1.0
 	_still_t = 0.0
 	_still_ref = player_pos()
 	_lost_t = 0.0

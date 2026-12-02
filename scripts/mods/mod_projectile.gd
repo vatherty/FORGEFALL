@@ -149,12 +149,32 @@ func _impact(hit: Dictionary) -> bool:
 	var pos: Vector3 = hit.get("position", global_position)
 	var collider: Variant = hit.get("collider", null)
 	var api := _make_api()
-	var ctx := {"position": pos, "hit_position": pos, "damage": _damage,
+	# Plan-50 item 9 — class kit (damage + crit) for mod projectiles:
+	# _impact() is the projectile's ONE damage choke point. Both spawn
+	# paths (WeaponBase._fire_projectile, ModAPI.spawn_projectile)
+	# funnel through here and NEITHER applies the kit at spawn, so
+	# applying it here cannot double-apply. This mirrors WeaponBase's
+	# hitscan hook EXACTLY: same duck-typed class_*() getters read live
+	# from the firing player, same crit roll, applied BEFORE the on_hit
+	# hook damage_mult (and the ctx damage hooks see is post-kit, as in
+	# hitscan). A missing getter means no class kit (damage unchanged).
+	var base_dmg := _damage
+	if _player != null and _player.has_method("class_damage_mult"):
+		base_dmg *= float(_player.call("class_damage_mult"))
+		var crit_chance := 0.0
+		if _player.has_method("class_crit_chance"):
+			crit_chance = float(_player.call("class_crit_chance"))
+		if crit_chance > 0.0 and randf() < crit_chance:
+			var crit_mult := 2.0
+			if _player.has_method("class_crit_mult"):
+				crit_mult = float(_player.call("class_crit_mult"))
+			base_dmg *= crit_mult
+	var ctx := {"position": pos, "hit_position": pos, "damage": base_dmg,
 		"target": collider, "projectile": spec}
 	# on_hit hooks may multiply THIS hit's damage (explosion / heal /
 	# announce effects apply here too, at the impact point).
 	var res := ModHookRegistry.run_hooks(hooks, "on_hit", api, ctx)
-	var dmg := _damage * float(res.get("damage_mult", 1.0))
+	var dmg := base_dmg * float(res.get("damage_mult", 1.0))
 	var killed := false
 	if collider != null and (collider as Object).has_method("take_damage"):
 		(collider as Object).call("take_damage", dmg, pos, false)

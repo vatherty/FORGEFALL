@@ -18,6 +18,27 @@ const FADE_AFTER := 4.0
 const FADE_TIME := 0.5
 
 const TEAM_COLORS := [Color(1.0, 0.48, 0.11), Color(0.25, 0.6, 1.0)]
+# Plan-50 item 29 (HUD half): colourblind-safe assignment, selected by
+# the Preferences key "team_palette" (0 = standard, 1 = colourblind).
+# The hues are the same blue/orange pairing; palette 1 puts BLUE on
+# team 0 (ALPHA, the player's team) and ORANGE on team 1 (BRAVO).
+const TEAM_COLORS_CB := [Color(0.25, 0.6, 1.0), Color(1.0, 0.48, 0.11)]
+
+
+## Team colour for `team` (0 = ALPHA, 1 = BRAVO) under the live
+## team_palette preference. Standard palette is byte-identical to the
+## historical TEAM_COLORS. Guarded: no Preferences node / no key yet
+## (the Settings worker owns the key) = standard.
+func team_color(team: int) -> Color:
+	var palette := 0
+	var prefs := get_node_or_null("/root/Preferences")
+	if prefs != null:
+		var vals: Variant = prefs.get("values")
+		if vals is Dictionary:
+			palette = int((vals as Dictionary).get("team_palette", 0))
+	if palette == 1:
+		return TEAM_COLORS_CB[clampi(team, 0, 1)]
+	return TEAM_COLORS[clampi(team, 0, 1)]
 
 var _box: VBoxContainer
 var _labels: Array[RichTextLabel] = []
@@ -81,8 +102,8 @@ func add_entry(killer_name: String, victim_name: String, weapon_display: String,
 	var l := _labels[_next]
 	var kt := clampi(killer_team, 0, 1)
 	var vt := clampi(victim_team, 0, 1)
-	var kc: String = (TEAM_COLORS[kt] as Color).to_html(false)
-	var vc: String = (TEAM_COLORS[vt] as Color).to_html(false)
+	var kc: String = team_color(kt).to_html(false)
+	var vc: String = team_color(vt).to_html(false)
 	var text: String
 	if suicide:
 		text = "[color=%s]%s[/color] ☠ SELF" % [vc, victim_name.to_upper()]

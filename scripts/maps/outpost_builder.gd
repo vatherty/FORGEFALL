@@ -46,6 +46,7 @@ func _ready() -> void:
 	_rng.seed = MAP_SEED
 	_unit_box = BoxMesh.new()
 	_unit_box.size = Vector3.ONE
+	default_surface = "concrete"  # footstep surface: map default (Item 8)
 
 	_build_environment(0.005, Vector3(-43, -36, 0), "outpost")  # clearer air than Dustline: long sightlines; sun aimed at the Kloofendal clear-day photo sun (az 36, el 43)
 	_build_ground()
@@ -135,7 +136,8 @@ func _build_water_tower(p: Vector3) -> void:
 	_v(p + Vector3(0, 10.35, 0), Vector3(3.0, 0.5, 3.0), C_RUST_D)
 	_v(p + Vector3(0, 9.0, 0), Vector3(3.75, 0.25, 3.75), C_DARKMETAL)
 	_solid(p + Vector3(0, 4.0, 0), Vector3(3.4, 8.0, 3.4))
-	_solid(p + Vector3(0, 9.4, 0), Vector3(3.8, 3.0, 3.8))
+	# Plan-50 item 12: the rust tank top is the walkable face — metal.
+	_solid(p + Vector3(0, 9.4, 0), Vector3(3.8, 3.0, 3.8), false, 0.0, "metal")
 
 
 func _build_radio_mast(p: Vector3) -> void:
@@ -186,7 +188,8 @@ func _build_berms() -> void:
 	for b in [[Vector3(20, 0, -38), 0.3], [Vector3(-20, 0, 38), -0.4],
 			[Vector3(38, 0, 20), 0.9], [Vector3(-38, 0, -20), -0.9]]:
 		_v(b[0] + Vector3(0, 0.5, 0), Vector3(8.0, 1.0, 4.0), C_DIRT_D, b[1])
-		_solid(b[0] + Vector3(0, 0.5, 0), Vector3(8.0, 1.0, 4.0), false, b[1])
+		# Plan-50 item 12: dirt mounds on a concrete-default map.
+		_solid(b[0] + Vector3(0, 0.5, 0), Vector3(8.0, 1.0, 4.0), false, b[1], "dirt")
 		_nav_boxes.append([b[0] + Vector3(0, 1.0, 0), Vector3(8.0, 0.2, 4.0)])
 
 
@@ -220,7 +223,7 @@ func _build_pockets() -> void:
 func _build_covers() -> void:
 	for bp in [Vector3(10, 0, -25), Vector3(-10, 0, 25),
 			Vector3(25, 0, 10), Vector3(-25, 0, -10)]:
-		_cover(Vector3i(3, 4, 3), PAL_BARREL, 30.0, bp, _rng.randf_range(0, TAU))
+		_cover(Vector3i(3, 4, 3), PAL_BARREL, 30.0, bp, _rng.randf_range(0, TAU), "explosion_barrel")
 	for bp in [[Vector3(0, 0, 18), 0.0], [Vector3(0, 0, -18), 0.0],
 			[Vector3(18, 0, 0), PI * 0.5], [Vector3(-18, 0, 0), PI * 0.5]]:
 		_cover(Vector3i(8, 5, 2), PAL_BARRIER, 70.0, bp[0], bp[1])

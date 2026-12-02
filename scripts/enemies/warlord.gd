@@ -58,6 +58,14 @@ var _slam_t := 0.0
 var _slam_cooldown := 0.0
 
 
+func _ready() -> void:
+	super._ready()
+	# Boss-bar binding (HUD): the live Warlord is findable via group
+	# "boss". Pooled bodies stay in the group while parked; the HUD
+	# only binds to one that is active and not dead.
+	add_to_group("boss")
+
+
 func _configure() -> void:
 	type_id = "warlord"
 	display_name = "Warlord"
@@ -99,6 +107,7 @@ func _on_activated() -> void:
 	_t = 0.0
 	_fire_t = 1.4
 	_aim_t = 0.0
+	_strafe_dir = 1.0  # item 30 audit: was never reset on recycle
 	_strafe_t = 0.0
 	_phase = 1
 	_summoned_p2 = false

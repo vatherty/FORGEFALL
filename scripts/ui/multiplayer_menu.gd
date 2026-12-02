@@ -118,6 +118,7 @@ func _ready() -> void:
 	_load_settings()
 	_wire_multiplayer_signals()
 	_show_browse()
+	UiScale.prepare_menu(self)
 	# Controller (v0.6.1): initial focus so D-pad + Confirm work with
 	# no mouse (text fields skipped — focus there pops the keyboard).
 	InputBindings.grab_first_focus(self)
@@ -197,8 +198,7 @@ func _build() -> void:
 	margin.add_theme_constant_override("margin_bottom", 20)
 	add_child(margin)
 
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := UiScale.page()
 	margin.add_child(scroll)
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 12)
@@ -405,7 +405,7 @@ func _build_lobby_panel(parent: Control) -> void:
 	_lobby_list.custom_minimum_size = Vector2(0, 150)
 	_lobby_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# Read-only roster: no focus, no click selection.
-	_lobby_list.focus_mode = Control.FOCUS_NONE
+	_lobby_list.focus_mode = Control.FOCUS_ALL  # controller must reach the lobby list
 	_lobby_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lobby_list.select_mode = ItemList.SELECT_SINGLE
 	vb.add_child(_lobby_list)
@@ -938,6 +938,7 @@ func _show_browse() -> void:
 		_lobby_panel.visible = false
 	_refresh_discovery()
 	_update_buttons()
+	UiScale.prepare_menu(self)
 	if _host_button != null:
 		_host_button.grab_focus()
 
@@ -950,6 +951,7 @@ func _show_lobby() -> void:
 	if _lobby_panel != null:
 		_lobby_panel.visible = true
 	_update_buttons()
+	UiScale.prepare_menu(self)
 	if _ready_button != null:
 		_ready_button.grab_focus()
 

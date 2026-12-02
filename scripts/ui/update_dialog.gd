@@ -29,6 +29,11 @@ func _ready() -> void:
 	layer = 100
 	_build()
 	visible = false
+	visibility_changed.connect(func() -> void:
+		if visible:
+			UiScale.prepare_menu(self)
+			if _primary != null:
+				_primary.grab_focus.call_deferred())
 
 
 func _build() -> void:
@@ -62,8 +67,9 @@ func _build() -> void:
 	_version_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(_version_l)
 
-	var scroll := ScrollContainer.new()
+	var scroll := UiScale.page()
 	scroll.custom_minimum_size = Vector2(0, 170)
+	scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	vb.add_child(scroll)
 	_changelog = Label.new()
 	StencilStyle.apply_body(_changelog, 18, StencilStyle.TEXT_DIM, 2)

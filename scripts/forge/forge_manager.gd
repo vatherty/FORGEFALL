@@ -309,6 +309,32 @@ func get_last_build_code() -> String:
 	return _last_build_code
 
 
+## Plan-50 #24: true once at least one build has SUCCEEDED this match
+## (the Forge menu shows its RE-APPLY LAST BUILD button only then).
+func has_last_build() -> bool:
+	return not _last_spec.is_empty()
+
+
+## A copy of the last successful build spec ({} until the first
+## successful build). Callers must not mutate the manager's copy.
+func get_last_spec() -> Dictionary:
+	return _last_spec.duplicate(true)
+
+
+## Plan-50 #24: re-applies the last SUCCESSFUL build spec through the
+## normal build path (build_spec_direct: same busy/cooldown gates,
+## strict validation, and ForgeBuilder.build — the spec is re-run,
+## never a cached scene/node). A class-swap spec re-applies as a class
+## swap via the same _execute_spec branch. With no successful build
+## yet this is a visible no-op failure, never a broken build.
+func reapply_last_build() -> void:
+	if _last_spec.is_empty():
+		Sfx.play_2d("forge_fail")
+		forge_result.emit(false, "Nothing to re-apply yet — forge something first.")
+		return
+	build_spec_direct(_last_spec.duplicate(true))
+
+
 ## Rebuilds the spec encoded in a build code (see
 ## ForgeLLM.encode/decode_build_code). Same busy/cooldown gates as
 ## submit_prompt, same validation as a fresh prompt (a pasted code is

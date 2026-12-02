@@ -118,6 +118,11 @@ var _nav_region: NavigationRegion3D
 var play_bounds := AABB()
 var has_play_bounds := false
 
+# Footstep surface (mirrors MapBuilderBase.default_surface): Dustline is
+# dirt/desert, so its ground steps use the dirt set. The player reads this
+# as the map default when the floor collider carries no "surface" tag.
+var default_surface := "dirt"
+
 
 func set_play_bounds(bounds: AABB) -> void:
 	play_bounds = bounds
@@ -132,7 +137,7 @@ func _ready() -> void:
 
 	_build_environment()
 	_build_ground()
-	MapBuilderBase.build_ground_apron(self, C_DIRT, 900.0, 0.0)  # BB-7: ground runs to the horizon (no visible world edge)
+	MapBuilderBase.build_ground_apron(self, C_DIRT, 900.0, 0.0, default_surface)  # BB-7: ground runs to the horizon (no visible world edge)
 	set_play_bounds(AABB(Vector3(-55, -10, -55), Vector3(110, 70, 110)))  # BB-7: combat area = arena (perimeter +-34) + ~20 m grace
 	_build_perimeter()
 	for s in SHACKS:
@@ -170,18 +175,27 @@ func _pick(arr: Array):
 	return arr[_rng.randi_range(0, arr.size() - 1)]
 
 
-func _solid(center: Vector3, size: Vector3, nav := false, rot_y := 0.0) -> void:
+func _solid(center: Vector3, size: Vector3, nav := false, rot_y := 0.0, surface := "") -> void:
 	if rot_y == 0.0:
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
 		bs.size = size
 		cs.shape = bs
 		cs.position = center
-		_collision_root.add_child(cs)
+		if surface != "":
+			# Plan-50 item 12: footstep-surface override — mirrors
+			# MapBuilderBase._solid: tagged solids ride a dedicated
+			# per-surface body, never the shared root (its dirt tag
+			# would shadow the override in the resolver).
+			_surface_body(surface).add_child(cs)
+		else:
+			_collision_root.add_child(cs)
 	else:
 		var body := StaticBody3D.new()
 		body.position = center
 		body.rotation.y = rot_y
+		if surface != "":
+			body.set_meta("surface", surface)  # Plan-50 item 12 (see above)
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
 		bs.size = size
@@ -192,10 +206,27 @@ func _solid(center: Vector3, size: Vector3, nav := false, rot_y := 0.0) -> void:
 		_nav_boxes.append([center, size])
 
 
-func _cover(vox: Vector3i, palette: Array, hp: float, pos: Vector3, rot_y := 0.0) -> void:
+# Plan-50 item 12: mirrors MapBuilderBase._surface_body (Dustline keeps
+# its own copies of the base mechanics — see default_surface note).
+var _surface_bodies: Dictionary = {}
+
+
+func _surface_body(surface: String) -> StaticBody3D:
+	var body := _surface_bodies.get(surface) as StaticBody3D
+	if body == null:
+		body = StaticBody3D.new()
+		body.name = "SurfaceBody_%s" % surface
+		body.set_meta("surface", surface)
+		add_child(body)
+		_surface_bodies[surface] = body
+	return body
+
+
+func _cover(vox: Vector3i, palette: Array, hp: float, pos: Vector3, rot_y := 0.0, break_sound := "cover_break") -> void:
 	var c := DestructibleCover.new()
 	c.vox_size = vox
 	c.palette.assign(palette)  # typed Array[Color]: assign() converts, direct = would fail
+	c.break_sound_id = break_sound
 	c.hp = hp
 	c.position = pos
 	c.rotation.y = rot_y
@@ -267,6 +298,7 @@ func _build_environment() -> void:
 
 	_collision_root = StaticBody3D.new()
 	_collision_root.name = "StaticCollision"
+	_collision_root.set_meta("surface", default_surface)  # footstep surface tag (mirrors MapBuilderBase)
 	add_child(_collision_root)
 
 	_nav_region = NavigationRegion3D.new()
@@ -373,7 +405,10 @@ func _build_shack(s: Dictionary) -> void:
 		_v(p + Vector3(sx, h + 0.05, 0), Vector3(slat_w - 0.06, 0.1, d + 0.7),
 			C_RUST if i % 2 == 0 else C_RUST_D)
 	_v(p + Vector3(0, h + 0.14, 0), Vector3(w + 0.7, 0.14, 0.35), C_DARKMETAL)
-	_solid(p + Vector3(0, h * 0.5, 0), Vector3(w, h, d))
+	# Plan-50 item 12: the box's only walkable face is its top — the
+	# corrugated RUST roof slats — so the body tags "metal" on a
+	# dirt-default map (wall faces never resolve as a floor surface).
+	_solid(p + Vector3(0, h * 0.5, 0), Vector3(w, h, d), false, 0.0, "metal")
 	_nav_boxes.append([p + Vector3(0, h, 0), Vector3(w, 0.2, d)])  # roof walkable
 	if s.get("roof", false):
 		# Parapet rim (low cover + grapple-readable silhouette). The +x side is
@@ -384,10 +419,11 @@ func _build_shack(s: Dictionary) -> void:
 		# Stair steps up the +x side: 1 m rises, then the 3 m roof.
 		var bx := p.x + w * 0.5
 		_v(Vector3(bx + 2.1, 0.5, p.z), Vector3(1.4, 1.0, 1.8), C_CONCRETE_D)
-		_solid(Vector3(bx + 2.1, 0.5, p.z), Vector3(1.4, 1.0, 1.8))
+		# Plan-50 item 12: concrete steps on a dirt-default map.
+		_solid(Vector3(bx + 2.1, 0.5, p.z), Vector3(1.4, 1.0, 1.8), false, 0.0, "concrete")
 		_nav_boxes.append([Vector3(bx + 2.1, 1.0, p.z), Vector3(1.4, 0.2, 1.8)])
 		_v(Vector3(bx + 0.7, 1.0, p.z), Vector3(1.4, 2.0, 1.8), C_CONCRETE)
-		_solid(Vector3(bx + 0.7, 1.0, p.z), Vector3(1.4, 2.0, 1.8))
+		_solid(Vector3(bx + 0.7, 1.0, p.z), Vector3(1.4, 2.0, 1.8), false, 0.0, "concrete")
 		_nav_boxes.append([Vector3(bx + 0.7, 2.0, p.z), Vector3(1.4, 0.2, 1.8)])
 
 
@@ -444,7 +480,8 @@ func _build_water_tower(p: Vector3) -> void:
 	_v(p + Vector3(1.62, 4.4, 0.68), Vector3(0.08, 8.2, 0.08), C_DARKMETAL)
 	_v(p + Vector3(1.62, 4.4, 1.12), Vector3(0.08, 8.2, 0.08), C_DARKMETAL)
 	_solid(p + Vector3(0, 4.0, 0), Vector3(3.4, 8.0, 3.4))
-	_solid(p + Vector3(0, 9.4, 0), Vector3(3.8, 3.0, 3.8))
+	# Plan-50 item 12: the rust tank top is the walkable face — metal.
+	_solid(p + Vector3(0, 9.4, 0), Vector3(3.8, 3.0, 3.8), false, 0.0, "metal")
 
 
 # --------------------------------------------------------------------- cars
@@ -465,7 +502,8 @@ func _build_car(p: Vector3, rot_y: float, body_c: Color) -> void:
 	for i in 4:
 		var rp: Vector3 = p + rgt * _rng.randf_range(-0.9, 0.9) + Vector3(0, _rng.randf_range(0.5, 0.9), 0) + fwd * _rng.randf_range(-1.8, 1.8)
 		_v(rp, Vector3(0.4, 0.25, 0.1), C_RUST_D, rot_y)
-	_solid(p + Vector3(0, 0.8, 0), Vector3(2.1, 1.6, 4.4), false, rot_y)
+	# Plan-50 item 12: a wrecked car is a metal box — tag its body.
+	_solid(p + Vector3(0, 0.8, 0), Vector3(2.1, 1.6, 4.4), false, rot_y, "metal")
 
 
 # ------------------------------------------------------------------- covers
@@ -474,7 +512,7 @@ func _build_covers() -> void:
 	# Barrel clusters (3x4x3 voxels @ 0.25 m).
 	for bp in [Vector3(7, 0, 0), Vector3(-7, 0, 6), Vector3(12, 0, -14),
 			Vector3(-16, 0, -12), Vector3(2, 0, 14)]:
-		_cover(Vector3i(3, 4, 3), PAL_BARREL, COVER_BARREL_HP, bp, _rng.randf_range(0, TAU))
+		_cover(Vector3i(3, 4, 3), PAL_BARREL, COVER_BARREL_HP, bp, _rng.randf_range(0, TAU), "explosion_barrel")
 	# Supply crates (4x4x4 @ 0.25 m = 1 m cubes) mid-map.
 	for cp in [Vector3(-2, 0, -10), Vector3(9, 0, 5), Vector3(-12, 0, -2),
 			Vector3(16, 0, 18), Vector3(-20, 0, 12), Vector3(5, 0, -16)]:

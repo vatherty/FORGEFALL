@@ -54,9 +54,17 @@ const HEALTH_BAR_W := 280.0
 const UAV_REFRESH := 0.25           # seconds between get_uav_targets() polls
 const UAV_BIND_RETRY := 1.0         # seconds between killstreaks bind retries
 const BANNER_TOP := 132.0              # resting y-offset of the wave banner
+const BOSS_REFRESH := 0.25          # seconds between group("boss") lookups
+const BOSS_BAR_W := 560.0           # boss bar width at 1920x1080 (UiScale-scaled)
+const BOSS_BAR_TOP := 120.0         # boss bar y-offset: under the topbar (80..114)
 # SFX ids (audio worker owns generation; retarget here if names change).
 const SFX_HIT := "hitmarker"
 const SFX_KILL := "headshot_ding"
+const SFX_KILL_CONFIRM := "kill_confirm"  # Plan-50 item 17: kill-only confirm
+const XP_FEED_POOL := 4             # Plan-50 item 21: floating XP feed rows
+const XP_FEED_FADE_AFTER := 1.4
+const XP_FEED_FADE_TIME := 0.5
+const MINIMAP_BOSS_BLIP := 6.5      # Plan-50 item 19: boss dot size (gold)
 const SFX_HEARTBEAT := "heartbeat"
 const SFX_STREAK := "killstreak_ready"
 const SFX_WAVE := "wave_start"
@@ -110,6 +118,22 @@ var _ammo_label: Label
 var _weapon_label: Label
 var _reload_label: Label
 var _reload_t := 0.0
+# Plan-50 items 14/15: last ammo state seen, so the low-ammo colour and
+# the RELOAD cue are derived in ONE place (_refresh_ammo_display) and can
+# be re-applied after a Forge-menu hide/restore or a weapon change.
+# _ammo_mag < 0 = no ammo state yet (placeholder readout). _cur_mag_size
+# < 0 = capacity unknown (fall back to LOW_MAG_RED); == 0 = no magazine
+# (melee/infinite-style weapon: never show the low/empty cues).
+var _ammo_mag := -1
+var _ammo_reserve := 0
+var _cur_mag_size := -1
+var _reload_cue := false
+
+# Plan-50 item 21: floating XP feed near the crosshair (killfeed pattern).
+var _xp_box: VBoxContainer
+var _xp_labels: Array[Label] = []
+var _xp_age: Array[float] = []
+var _xp_next := 0
 
 var _hp_caption: Label
 var _hp_label: Label
@@ -159,6 +183,23 @@ var _killstreaks_obj: Object = null
 var _uav_targets_cache: Array = []
 
 var _topbar: Label
+var _mp_topbar_t := 0.0  # MP TDM topbar poll cadence (see _process)
+
+# Boss bar (Warlord): binds to the live boss in group "boss" (fallback:
+# group "enemy" with type_id "warlord"). No health/death signals exist
+# on EnemyBase, so — like the minimap enemy cache and the UAV poll —
+# the boss is re-scanned on BOSS_REFRESH and its hp/max_hp are read
+# directly each frame while bound. Hidden whenever no boss is alive.
+var _boss_root: Control
+var _boss_name_label: Label
+var _boss_phase_label: Label
+var _boss_bar_bg: ColorRect
+var _boss_bar_fill: ColorRect
+var _boss_pips: Array[ColorRect] = []
+var _boss_node: Node = null
+var _boss_refresh_t := 0.0
+var _boss_bar_w := BOSS_BAR_W
+var _boss_frac := 1.0
 
 var _map_frame: PanelContainer
 var _map_container: SubViewportContainer
@@ -166,6 +207,7 @@ var _map_view: SubViewport
 var _map_root: Node3D
 var _map_cam: Camera3D
 var _player_blip: MeshInstance3D
+var _boss_blip: MeshInstance3D  # Plan-50 item 19: distinct gold boss dot
 var _enemy_blips: Array[MeshInstance3D] = []
 var _enemies_cache: Array = []
 var _enemy_refresh_t := 0.0
@@ -244,10 +286,12 @@ func _build_all() -> void:
 	_build_health()
 	_build_vignettes()
 	_build_killfeed()
+	_build_xp_feed()
 	_build_banner()
 	_build_oob_warning()
 	_build_pips()
 	_build_topbar()
+	_build_boss_bar()
 	_build_minimap()
 	_build_uav()
 	_build_forge()
@@ -385,7 +429,10 @@ func _update_scope_overlay() -> void:
 		var wm := _weapon_manager_node
 		if wm != null and wm.has_method("current_weapon"):
 			var w: Variant = wm.call("current_weapon")
-			if w != null and w.has_method("get_ads_blend") and w.has_method("get_optic_class"):
+			# Plan-50 item 32: WeaponManager queue_free()s replaced
+			# (mod-rebuilt) weapons, and a freed instance is != null —
+			# validity must be checked explicitly before method calls.
+			if w != null and is_instance_valid(w) and w.has_method("get_ads_blend") and w.has_method("get_optic_class"):
 				if str(w.call("get_optic_class")) == "scope":
 					var blend := float(w.call("get_ads_blend"))
 					if blend > 0.8:
@@ -612,6 +659,78 @@ func _build_killfeed() -> void:
 		_kf_age.append(999.0)
 
 
+## Plan-50 item 21: floating XP feed — pooled labels just under the
+## crosshair, same round-robin + fade pattern as the killfeed above.
+func _build_xp_feed() -> void:
+	_xp_box = VBoxContainer.new()
+	_xp_box.set_anchors_preset(Control.PRESET_CENTER)
+	_xp_box.offset_left = -200
+	_xp_box.offset_right = 200
+	_xp_box.offset_top = 84
+	_xp_box.offset_bottom = 84 + XP_FEED_POOL * 30
+	_xp_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_xp_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_xp_box.add_theme_constant_override("separation", 2)
+	_full().add_child(_xp_box)
+	_xp_labels.clear()
+	_xp_age.clear()
+	for i in XP_FEED_POOL:
+		var l := Label.new()
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		StencilStyle.apply_hud_body(l, _scaled_font(24), StencilStyle.GOLD, 3)
+		l.modulate.a = 0.0
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_xp_box.add_child(l)
+		_xp_labels.append(l)
+		_xp_age.append(999.0)
+
+
+## Plan-50 item 21: one XP award -> one feed row ("+150 HEADSHOT").
+func _on_xp_awarded(amount: int, event_type: String, data: Dictionary) -> void:
+	if _xp_labels.is_empty() or amount <= 0:
+		return
+	var l := _xp_labels[_xp_next]
+	l.text = "+%d %s" % [amount, _xp_tag(event_type, data)]
+	l.modulate.a = 1.0
+	_xp_age[_xp_next] = 0.0
+	_xp_next = (_xp_next + 1) % XP_FEED_POOL
+
+
+func _xp_tag(event_type: String, data: Dictionary) -> String:
+	match event_type:
+		"kill", "mp_kill":
+			if bool(data.get("headshot", false)):
+				return "HEADSHOT"
+			match str(data.get("enemy_type", "")):
+				"warlord":
+					return "WARLORD KILL"
+				"brute":
+					return "BRUTE KILL"
+			return "KILL"
+		"wave_cleared":
+			return "WAVE CLEARED"
+		"domination_capture":
+			return "CAPTURE"
+		"domination_hold":
+			return "HOLD"
+		"match_end", "match_win":
+			return "MATCH"
+		"endless_run_over":
+			return "RUN COMPLETE"
+		"puzzle_complete":
+			return "FIRST CLEAR"
+	return event_type.to_upper().replace("_", " ")
+
+
+## Visible XP feed row texts, oldest pool order (probe/verifier helper).
+func xp_feed_texts() -> Array:
+	var out: Array = []
+	for i in _xp_labels.size():
+		if _xp_age[i] < 900.0 and _xp_labels[i].modulate.a > 0.01:
+			out.append(_xp_labels[i].text)
+	return out
+
+
 func _build_banner() -> void:
 	_banner = Control.new()
 	_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -773,6 +892,134 @@ func _build_topbar() -> void:
 	_full().add_child(_topbar)
 
 
+## Boss bar: name + phase on one line, a flat gold-bordered health bar
+## under it, and three phase pips. Same chrome as the rest of the HUD —
+## StencilStyle labels, dark ColorRect bar with a flat fill (mirrors the
+## player health bar's bg/fill pair), hard corners throughout. Sits
+## centre-top under the topbar; hidden until a boss is alive.
+func _build_boss_bar() -> void:
+	_boss_bar_w = _scaled_size(BOSS_BAR_W)
+	_boss_root = Control.new()
+	_boss_root.name = "BossBar"
+	_boss_root.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_boss_root.offset_left = -_boss_bar_w * 0.5
+	_boss_root.offset_right = _boss_bar_w * 0.5
+	_boss_root.offset_top = BOSS_BAR_TOP
+	_boss_root.offset_bottom = BOSS_BAR_TOP + 64.0
+	_boss_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_root.visible = false
+	_full().add_child(_boss_root)
+	var vb := VBoxContainer.new()
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.alignment = BoxContainer.ALIGNMENT_BEGIN
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 4)
+	_boss_root.add_child(vb)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	vb.add_child(row)
+	_boss_name_label = Label.new()
+	_boss_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	StencilStyle.apply_title(_boss_name_label, _scaled_font(26), StencilStyle.GOLD, 4)
+	_boss_name_label.text = "WARLORD"
+	row.add_child(_boss_name_label)
+	_boss_phase_label = Label.new()
+	_boss_phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	StencilStyle.apply_hud_body(_boss_phase_label, _scaled_font(20), StencilStyle.ORANGE, 3)
+	_boss_phase_label.text = "PHASE 1"
+	row.add_child(_boss_phase_label)
+	var bar := Control.new()
+	bar.custom_minimum_size = Vector2(_boss_bar_w, 14)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(bar)
+	_boss_bar_bg = ColorRect.new()
+	_boss_bar_bg.color = Color(0.05, 0.06, 0.07, 0.9)
+	_boss_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_bar_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bar.add_child(_boss_bar_bg)
+	_boss_bar_fill = ColorRect.new()
+	_boss_bar_fill.color = StencilStyle.RED
+	_boss_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_bar_fill.position = Vector2.ZERO
+	_boss_bar_fill.size = Vector2(_boss_bar_w, 14)
+	bar.add_child(_boss_bar_fill)
+	# Phase pips: one flat square per phase, gold once that phase is
+	# reached, dim gunmetal before. Phase itself comes from the boss's
+	# own phase() (HP-fraction based), never recomputed here.
+	var pip_row := HBoxContainer.new()
+	pip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pip_row.add_theme_constant_override("separation", 6)
+	vb.add_child(pip_row)
+	_boss_pips.clear()
+	for i in 3:
+		var pip := ColorRect.new()
+		pip.custom_minimum_size = Vector2(26, 6)
+		pip.color = StencilStyle.GUNMETAL
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pip_row.add_child(pip)
+		_boss_pips.append(pip)
+
+
+## The live boss, or null. Primary: group "boss" (the Warlord registers
+## itself in _ready). Fallback: group "enemy" filtered by type_id, so
+## the bar still binds if a boss body predates the group registration.
+## Pooled/parked bodies are in both groups too — only an ACTIVE,
+## not-dead body counts, so the bar can never show for a parked boss.
+func _find_boss() -> Node:
+	for n in get_tree().get_nodes_in_group("boss"):
+		if _is_live_boss(n):
+			return n
+	for n in get_tree().get_nodes_in_group("enemy"):
+		if str(n.get("type_id")) == "warlord" and _is_live_boss(n):
+			return n
+	return null
+
+
+func _is_live_boss(n: Node) -> bool:
+	if n == null or not is_instance_valid(n):
+		return false
+	return bool(n.get("active")) and not bool(n.get("dead"))
+
+
+## Per-frame boss-bar sync (called from _process). The group scan runs
+## only on the BOSS_REFRESH cadence or when the bound boss goes away;
+## HP/phase are read straight off the bound node every frame, so the
+## fill tracks damage with no signal wiring. A freed, recycled
+## (inactive) or dead boss unbinds and hides the bar the same frame.
+func _update_boss_bar(delta: float) -> void:
+	if _boss_root == null:
+		return
+	if _boss_node != null and not _is_live_boss(_boss_node):
+		_boss_node = null
+	_boss_refresh_t -= delta
+	if _boss_node == null and _boss_refresh_t <= 0.0:
+		_boss_refresh_t = BOSS_REFRESH
+		_boss_node = _find_boss()
+	if _boss_node == null:
+		_boss_root.visible = false
+		return
+	var max_hp := float(_boss_node.get("max_hp"))
+	var hp := float(_boss_node.get("hp"))
+	_boss_frac = clampf(hp / max_hp, 0.0, 1.0) if max_hp > 0.0 else 0.0
+	_boss_bar_fill.size.x = _boss_bar_w * _boss_frac
+	var display := str(_boss_node.get("display_name"))
+	_boss_name_label.text = (display if not display.is_empty() else "Warlord").to_upper()
+	var phase := 1
+	if _boss_node.has_method("phase"):
+		phase = clampi(int(_boss_node.call("phase")), 1, 3)
+	_boss_phase_label.text = "PHASE %d" % phase
+	for i in _boss_pips.size():
+		_boss_pips[i].color = StencilStyle.GOLD if i < phase else StencilStyle.GUNMETAL
+	if not _hud_hidden:
+		_boss_root.visible = true
+
+
+## Boss-bar fraction 0..1 as last rendered (verifier/readout helper).
+func boss_bar_fraction() -> float:
+	return _boss_frac
+
+
 func _blip_material(color: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -833,6 +1080,15 @@ func _build_minimap() -> void:
 	_player_blip.mesh = _make_triangle_mesh(MINIMAP_PLAYER_BLIP)
 	_player_blip.material_override = _blip_material(Color(0.25, 0.9, 0.35, 1.0))
 	_map_root.add_child(_player_blip)
+	# Plan-50 item 19: dedicated boss dot (bigger, gold — matches the
+	# boss bar), drawn whenever a boss is bound, on top of the pool.
+	_boss_blip = MeshInstance3D.new()
+	var boss_dot := PlaneMesh.new()
+	boss_dot.size = Vector2(MINIMAP_BOSS_BLIP, MINIMAP_BOSS_BLIP)
+	_boss_blip.mesh = boss_dot
+	_boss_blip.material_override = _blip_material(StencilStyle.GOLD)
+	_boss_blip.visible = false
+	_map_root.add_child(_boss_blip)
 	# Pooled enemy dots.
 	_enemy_blips.clear()
 	var dot := PlaneMesh.new()
@@ -1021,6 +1277,11 @@ func _wire_game() -> void:
 	var f := get_node_or_null("/root/Forge")
 	if f != null:
 		_connect_safe(f, "forge_result", _on_forge_result)
+	# Plan-50 item 21: XP feed source (guarded — older/absent
+	# Progression without the display signal simply means no feed).
+	var prog := get_node_or_null("/root/Progression")
+	if prog != null:
+		_connect_safe(prog, "xp_awarded", _on_xp_awarded)
 
 
 func _connect_safe(obj: Object, sig: String, fn: Callable) -> void:
@@ -1047,6 +1308,15 @@ func _bind_uav() -> void:
 	_killstreaks_obj = obj
 	_connect_safe(obj, "uav_started", _on_uav_started)
 	_connect_safe(obj, "uav_ended", _on_uav_ended)
+	# Plan-50 item 31 (bind-order audit): if the UAV went live BEFORE
+	# this bind (HUD rebuilt mid-match), the started signal was missed
+	# and the minimap would stay dark until the next streak. Pull the
+	# live state now, same connect-then-pull pattern as ammo/OOB.
+	if obj.has_method("is_uav_active") and bool(obj.call("is_uav_active")):
+		var rem: Variant = obj.get("_uav_remaining")
+		if rem is float or rem is int:
+			if float(rem) > 0.0:
+				_on_uav_started(float(rem))
 
 
 func _on_uav_started(duration: float) -> void:
@@ -1131,6 +1401,18 @@ func _try_bind_player() -> bool:
 	_connect_safe(p, "died", _on_died)
 	_connect_safe(p, "ads_changed", _on_ads_changed)
 	_connect_safe(p, "oob_changed", _on_oob_changed)
+	# Plan-50 item 31 (bind-order audit): the player emits health_changed
+	# in its _ready (class kit applied — e.g. Warlock max HP != 100), long
+	# before this bind; without a pull the bar/readout sit on the 100/100
+	# placeholder for any class whose HP differs. Pull HP + ADS + death
+	# state now, same connect-then-pull pattern as ammo/OOB below.
+	if p.has_method("get_max_hp"):
+		_on_health_changed(float(p.get("_hp")), float(p.call("get_max_hp")))
+	if p.has_method("is_ads"):
+		_on_ads_changed(bool(p.call("is_ads")))
+	if p.has_method("is_alive") and not bool(p.call("is_alive")):
+		_dead = true
+		_update_crosshair_visibility()
 	# BB-7: if the player is already out when the HUD binds (spawn
 	# order), sync the warning to the live countdown immediately.
 	if p.has_method("is_out_of_bounds") and bool(p.call("is_out_of_bounds")):
@@ -1141,11 +1423,41 @@ func _try_bind_player() -> bool:
 	var emitter = p.get("portal_emitter")
 	if emitter != null:
 		_connect_safe(emitter, "aim_state_changed", _on_portal_aim_state)
+		# Plan-50 item 31: pull the live aim/pip state too — the emitter
+		# only re-emits on change, so a rebind with discs already live
+		# would otherwise show no pips until the aim state changed.
+		if emitter.has_method("get_aim_state"):
+			_on_portal_aim_state(emitter.call("get_aim_state"))
 	# Weapon manager might be its own node (contract doesn't pin a group).
 	var wm := get_tree().get_first_node_in_group("weapon_manager")
 	if wm != null and wm != p:
 		_connect_safe(wm, "ammo_changed", _on_ammo_changed)
 		_connect_safe(wm, "weapon_changed", _on_weapon_changed)
+	# Ammo/weapon sync: the player is spawned after the HUD (Main wires
+	# the HUD first, then _wire_player adds the player), so the weapon
+	# manager's initial equip emissions — on_equip()'s emit_ammo() and
+	# its _ready()'s deferred emit_ammo()/weapon_changed — have already
+	# fired by the time this bind connects, and the loadout applied
+	# right after spawn emits synchronously too. Without a pull the
+	# readout would sit on the "-- | --" placeholder until the first
+	# shot/reload/switch. Pull the current weapon's live state now,
+	# same spawn-order sync pattern as the BB-7 OOB sync above and the
+	# duck-typed current_weapon() read in _update_scope_overlay().
+	var ammo_src: Node = wm
+	if ammo_src == null or ammo_src == p:
+		ammo_src = p.get_node_or_null("WeaponManager")
+	if ammo_src != null and ammo_src.has_method("current_weapon"):
+		var cur: Variant = ammo_src.call("current_weapon")
+		if cur != null:
+			# Plan-50 item 14: cache the magazine capacity for the
+			# low-ammo threshold (refreshed on every weapon change).
+			var cap: Variant = cur.get("mag_size")
+			if cap is int or cap is float:
+				_cur_mag_size = int(cap)
+			var cur_name: Variant = cur.get("display_name")
+			if cur_name != null:
+				_on_weapon_changed(str(cur_name))
+			_on_ammo_changed(int(cur.get("mag")), int(cur.get("reserve")))
 	return true
 
 
@@ -1190,7 +1502,12 @@ func show_hitmarker(kill: bool, headshot: bool) -> void:
 	# Full-auto (700rpm = 86ms, 850rpm = 70ms) still ticks every shot.
 	if _hit_snd_t <= 0.0:
 		_hit_snd_t = HIT_SOUND_MIN_GAP
-		if kill or headshot:
+		if kill:
+			# Plan-50 item 17: the kill confirmation sound is kill-only
+			# and REPLACES the ding on kills (never stacked on top of
+			# it — one kill, one sound). Non-kill headshots keep the ding.
+			_play(SFX_KILL_CONFIRM)
+		elif headshot:
 			_play(SFX_KILL)
 		else:
 			_play(SFX_HIT)
@@ -1247,7 +1564,12 @@ func damage_flash(direction: Vector3) -> void:
 	_vignette_tw.tween_property(_vignette, "color:a", 0.0, DAMAGE_VIGNETTE_OUT).set_ease(Tween.EASE_OUT)
 	# Directional arc: project source direction into screen space, rotate via
 	# the shortest arc (no full spins on wrap-around), same smooth envelope.
-	if _player_node != null and _player_node.is_inside_tree():
+	# Plan-50 item 32: is_instance_valid FIRST — damage_flash is a frozen
+	# contract entry callable at any time, while _player_node is only
+	# re-validated inside _process; is_inside_tree() on a freed player
+	# (teardown sweeps free Main's children in no guaranteed order)
+	# would raise an engine error instead of reading as false.
+	if _player_node != null and is_instance_valid(_player_node) and _player_node.is_inside_tree():
 		var src := direction
 		src.y = 0.0
 		if src.length_squared() > 0.001:
@@ -1349,7 +1671,68 @@ func _on_budget_changed(amount: int) -> void:
 	refresh_topbar()
 
 
+## The live NetMatch node for an MP match, or null. Main instances it
+## as its child "NetMatch" (same parent as this HUD); headless rigs may
+## parent it to the tree root instead. Duck-typed on purpose: the HUD
+## must compile and run with no NetMatch in the tree (single-player).
+func _find_net_match() -> Node:
+	var parent := get_parent()
+	if parent != null:
+		var sib := parent.get_node_or_null("NetMatch")
+		if sib != null:
+			return sib
+	var game_root := get_tree().get_first_node_in_group("game_root")
+	if game_root != null:
+		var under_main := game_root.get_node_or_null("NetMatch")
+		if under_main != null:
+			return under_main
+	return get_tree().root.get_node_or_null("NetMatch")
+
+
 func refresh_topbar() -> void:
+	# TDM chrome: Team Deathmatch has no waves (Main never wires a
+	# WaveManager for it, so Game.wave stays 0 and the wave format
+	# below would read "WAVE 0"). Show the state BotTDM actually
+	# tracks instead: team scores + the kill target, in the same
+	# wording as BotTDM's killfeed entries.
+	if GameModeManager.live_mode == "tdm":
+		var alpha := 0
+		var bravo := 0
+		var limit := BotTDM.SCORE_LIMIT
+		var tdm := get_tree().get_first_node_in_group("bot_tdm")
+		if tdm != null and tdm.has_method("get_state"):
+			var st: Dictionary = tdm.call("get_state")
+			var scores: Array = st.get("team_scores", [0, 0])
+			if scores.size() >= 2:
+				alpha = int(scores[0])
+				bravo = int(scores[1])
+			limit = int(st.get("score_limit", limit))
+		_topbar.text = "ALPHA %d   —   %d BRAVO   —   FIRST TO %d" % [alpha, bravo, limit]
+		return
+	# MP TDM chrome: same problem, different owner — NetMatch (not
+	# BotTDM) tracks the match, so the SP branch above never fires and
+	# the wave format below would read "WAVE 0". Read ONLY what
+	# NetMatch already replicates to every peer: get_team_scores()
+	# (the same numbers NetMatch's own scoreboard mirror derives from
+	# NetManager's host broadcasts, incl. MPModes bot-fill kills via
+	# record_bot_kill) and its score_limit (NetMatch.get_match_state).
+	# Display only: no new sync, no new RPCs.
+	if GameModeManager.live_mode == "mp_tdm":
+		var alpha := 0
+		var bravo := 0
+		var limit := 25  # NetMatch.DEFAULT_SCORE_LIMIT / Main.MP_SCORE_LIMIT
+		var nm := _find_net_match()
+		if nm != null:
+			if nm.has_method("get_team_scores"):
+				var scores: Array = nm.call("get_team_scores")
+				if scores.size() >= 2:
+					alpha = int(scores[0])
+					bravo = int(scores[1])
+			if nm.has_method("get_match_state"):
+				var mst: Dictionary = nm.call("get_match_state")
+				limit = int(mst.get("score_limit", limit))
+		_topbar.text = "ALPHA %d   —   %d BRAVO   —   FIRST TO %d" % [alpha, bravo, limit]
+		return
 	var wave: int = int(_game_get("wave", 0))
 	var score: int = int(_game_get("score", 0))
 	# Budget display removed (directive A: budget OFF — building is
@@ -1410,24 +1793,78 @@ func _on_portal_aim_state(state: Dictionary) -> void:
 
 
 func _on_ammo_changed(mag: int, reserve: int) -> void:
-	_ammo_label.text = "%d | %d" % [mag, reserve]
-	# v0.6.1: RELOAD label stays hidden over the Forge menu.
-	if _hud_hidden:
+	_ammo_mag = mag
+	_ammo_reserve = reserve
+	_refresh_ammo_display()
+
+
+## Plan-50 items 14/15: derive the ammo readout's colour + RELOAD cue
+## from the stored state. Low ammo (mag at or under 25% of the current
+## weapon's magazine capacity; LOW_MAG_RED fallback when the capacity
+## is unreachable) recolours the readout with the palette's warning
+## colour (StencilStyle.ORANGE); empty is RED + the pulsing RELOAD cue
+## (blink driven in _process, suppressed while a reload is running).
+## A weapon with no magazine (capacity == 0) never shows either cue.
+func _refresh_ammo_display() -> void:
+	if _ammo_label == null or _ammo_mag < 0:
 		return
-	if mag == 0:
+	_ammo_label.text = "%d | %d" % [_ammo_mag, _ammo_reserve]
+	var mag := _ammo_mag
+	var cap := _cur_mag_size
+	_reload_cue = cap != 0 and mag == 0
+	if cap == 0:
+		_ammo_label.add_theme_color_override("font_color", StencilStyle.TEXT)
+	elif mag == 0:
 		_ammo_label.add_theme_color_override("font_color", StencilStyle.RED)
-		_reload_label.visible = true
-		_reload_t = 0.0
-	elif mag <= LOW_MAG_RED:
-		_ammo_label.add_theme_color_override("font_color", StencilStyle.RED)
-		_reload_label.visible = false
+	elif (cap > 0 and mag * 4 <= cap) or (cap < 0 and mag <= LOW_MAG_RED):
+		_ammo_label.add_theme_color_override("font_color", StencilStyle.ORANGE)
 	else:
 		_ammo_label.add_theme_color_override("font_color", StencilStyle.TEXT)
+	# v0.6.1: RELOAD label stays hidden over the Forge menu; _process
+	# owns its blink/visibility while the cue is armed.
+	if not _reload_cue:
 		_reload_label.visible = false
+	elif not _hud_hidden and not _is_reloading_now():
+		_reload_label.visible = true
+		_reload_t = 0.0
+
+
+## The current weapon via the weapon manager (same duck-typed lookup
+## as the scope overlay), or null when there is none.
+func _resolve_current_weapon() -> Object:
+	if _weapon_manager_node == null or not is_instance_valid(_weapon_manager_node):
+		_weapon_manager_node = get_tree().get_first_node_in_group("weapon_manager")
+	var wm := _weapon_manager_node
+	if wm == null or not wm.has_method("current_weapon"):
+		return null
+	var w: Variant = wm.call("current_weapon")
+	if w == null or not is_instance_valid(w):
+		return null
+	return w as Object
+
+
+## True while the current weapon's reload state machine is mid-reload
+## (WeaponBase._reload_stage != NONE). Duck-typed: no weapon / no
+## reload state = false, so the RELOAD cue simply stays up.
+func _is_reloading_now() -> bool:
+	var w := _resolve_current_weapon()
+	if w == null:
+		return false
+	var stage: Variant = w.get("_reload_stage")
+	return (stage is int or stage is float) and int(stage) != 0
 
 
 func _on_weapon_changed(wname: String) -> void:
 	_weapon_label.text = wname.to_upper()
+	# Plan-50 item 14: the low-ammo threshold follows the NEW weapon's
+	# capacity, and the readout/cue re-derive against it immediately
+	# (a swap to a full weapon must clear a stale warning colour/cue).
+	var w := _resolve_current_weapon()
+	if w != null:
+		var cap: Variant = w.get("mag_size")
+		if cap is int or cap is float:
+			_cur_mag_size = int(cap)
+	_refresh_ammo_display()
 
 
 # ------------------------------------------------------------------ process
@@ -1472,10 +1909,17 @@ func _process(delta: float) -> void:
 			if _hit_dot != null:
 				_hit_dot.color = c
 
-	# RELOAD blink.
-	if _reload_label.visible:
-		_reload_t += delta
-		_reload_label.modulate.a = 0.35 + 0.65 * absf(sin(_reload_t * 6.0))
+	# RELOAD blink (Plan-50 item 15): the cue pulses while the mag is
+	# empty; it hides the moment a reload is actually running (the
+	# weapon's reload state machine is the source of truth) and comes
+	# back if the reload ends with the mag still empty.
+	if _reload_cue:
+		if _is_reloading_now():
+			_reload_label.visible = false
+		elif not _hud_hidden:
+			_reload_label.visible = true
+			_reload_t += delta
+			_reload_label.modulate.a = 0.35 + 0.65 * absf(sin(_reload_t * 6.0))
 
 	# Killfeed fades.
 	for i in KILLFEED_POOL:
@@ -1485,6 +1929,14 @@ func _process(delta: float) -> void:
 			if a > KILLFEED_FADE_AFTER:
 				var k := 1.0 - (a - KILLFEED_FADE_AFTER) / KILLFEED_FADE_TIME
 				_kf_labels[i].modulate.a = clampf(k, 0.0, 1.0)
+
+	# XP feed fades (Plan-50 item 21; same pattern as the killfeed).
+	for i in XP_FEED_POOL:
+		if _xp_age[i] < 900.0:
+			_xp_age[i] += delta
+			if _xp_age[i] > XP_FEED_FADE_AFTER:
+				var k := 1.0 - (_xp_age[i] - XP_FEED_FADE_AFTER) / XP_FEED_FADE_TIME
+				_xp_labels[i].modulate.a = clampf(k, 0.0, 1.0)
 
 	# Pip ready-flash.
 	for i in 3:
@@ -1516,12 +1968,26 @@ func _process(delta: float) -> void:
 		_forge_open = false
 		_set_hud_hidden(false)
 
+	# MP TDM: team scores change on NetMatch's replicated state, which
+	# fires none of the Game signals refresh_topbar() is wired to — poll
+	# it (display only) so the topbar tracks the match. Other modes keep
+	# the exact event-driven behaviour they had.
+	if GameModeManager.live_mode == "mp_tdm":
+		_mp_topbar_t -= delta
+		if _mp_topbar_t <= 0.0:
+			_mp_topbar_t = 0.25
+			refresh_topbar()
+
 	_update_uav(delta)
+	_update_boss_bar(delta)
 	_update_minimap(delta)
 
 
 func _update_minimap(delta: float) -> void:
-	if _player_node == null or not _player_node.is_inside_tree():
+	# Plan-50 item 32: validity check is this function's OWN guard (the
+	# boss-bar pattern), not borrowed from _process's rebind earlier in
+	# the frame — a freed player must read as "no player", never error.
+	if _player_node == null or not is_instance_valid(_player_node) or not _player_node.is_inside_tree():
 		return
 	var pp := _player_node.global_position
 	_map_root.global_position = Vector3(pp.x, 0.0, pp.z)
@@ -1574,6 +2040,22 @@ func _update_minimap(delta: float) -> void:
 			used += 1
 	for i in range(used, MINIMAP_ENEMY_POOL):
 		_enemy_blips[i].visible = false
+	# Plan-50 item 19: while a boss is bound (item 4's _boss_node), its
+	# blip is the dedicated gold dot — never a normal enemy dot. Beyond
+	# MINIMAP_RANGE it clamps to the edge (direction still reads),
+	# unlike normal enemies which are hidden out there.
+	if _boss_blip != null:
+		var boss_ok := _boss_node != null and _is_live_boss(_boss_node) and _boss_node is Node3D
+		if boss_ok:
+			_tmp_v3 = (_boss_node as Node3D).global_position - pp
+			_tmp_v3.y = 0.0
+			var bd := _tmp_v3.length()
+			if bd > MINIMAP_RANGE:
+				_tmp_v3 = _tmp_v3 * (MINIMAP_RANGE * 0.95 / bd)
+			_boss_blip.position = _tmp_v3
+			_boss_blip.visible = true
+		else:
+			_boss_blip.visible = false
 
 
 # ------------------------------------------------------------------- forge
@@ -1618,6 +2100,13 @@ func _apply_ui_scale() -> void:
 		StencilStyle.apply_hud_body(_pip_keys[i], _scaled_font(20), StencilStyle.TEXT_DIM, 2)
 		_style_pip(i, _pip_unlocked[i])
 	StencilStyle.apply_hud_body(_topbar, _scaled_font(26), StencilStyle.TEXT, 3)
+	if _boss_root != null:
+		_boss_bar_w = _scaled_size(BOSS_BAR_W)
+		_boss_root.offset_left = -_boss_bar_w * 0.5
+		_boss_root.offset_right = _boss_bar_w * 0.5
+		StencilStyle.apply_title(_boss_name_label, _scaled_font(26), StencilStyle.GOLD, 4)
+		StencilStyle.apply_hud_body(_boss_phase_label, _scaled_font(20), StencilStyle.ORANGE, 3)
+		_boss_bar_fill.size.x = _boss_bar_w * _boss_frac
 	StencilStyle.apply_hud_body(_uav_label, _scaled_font(24), StencilStyle.ORANGE, 3)
 	if _forge_budget_label != null:
 		StencilStyle.apply_hud_body(_forge_budget_label, _scaled_font(20), StencilStyle.TEXT, 2)
@@ -1669,7 +2158,7 @@ func _hud_hide_nodes() -> Array[Control]:
 	for n in [_crosshair, _hit_root(), _weapon_label, _ammo_caption,
 			_ammo_label, _reload_label, _hp_caption, _hp_label,
 			_hp_bar_bg, _hp_bar_fill, _vignette, _lowhp, _dir_ind,
-			_killfeed_box, _banner, _topbar, _map_frame, _uav_label,
+			_killfeed_box, _xp_box, _banner, _topbar, _boss_root, _map_frame, _uav_label,
 			_forge_btn, _pause_btn, _touch_hints]:
 		if n != null:
 			nodes.append(n)
@@ -1693,6 +2182,9 @@ func _set_hud_hidden(hidden: bool) -> void:
 			if _hud_hidden_prev.has(n):
 				n.visible = bool(_hud_hidden_prev[n])
 		_hud_hidden_prev.clear()
+		# Plan-50 items 14/15: ammo events that landed while hidden only
+		# updated the stored state — re-derive colour/cue on restore.
+		_refresh_ammo_display()
 	# Touch layer (FORGE/MIC/K1-K3/FIRE/ADS/JUMP/HOOK/RLD/CRCH + hints).
 	# No-op on desktop where the layer never joined the group.
 	get_tree().call_group("touch_controls", "set_menu_open", hidden)

@@ -37,17 +37,19 @@ var _title_label: Label
 var _slots_label: Label
 var _info_label: Label
 var _list_box: VBoxContainer
-var _list_scroll: ScrollContainer
+var _list_scroll: MarginContainer
 var _new_button: Button
 var _close_button: Button
 var _status_label: Label
 # Editor (hidden until NEW / EDIT).
-var _editor_scroll: ScrollContainer
+var _editor_scroll: MarginContainer
 var _editor: VBoxContainer
 var _editor_title: Label
 var _name_input: LineEdit
 var _primary_select: OptionButton
 var _secondary_select: OptionButton
+var _primary_weight_label: Label
+var _secondary_weight_label: Label
 var _forge_select: OptionButton
 var _traversal_select: OptionButton
 var _traversal_ids: Array[String] = []
@@ -111,9 +113,7 @@ func _build() -> void:
 	_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(_info_label)
 
-	_list_scroll = ScrollContainer.new()
-	_list_scroll.name = "ListScroll"
-	_list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_list_scroll = UiScale.page("ListScroll")
 	_list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_list_scroll.custom_minimum_size.x = 550
 	_list_scroll.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -155,9 +155,7 @@ func _build() -> void:
 
 
 func _build_editor(parent: VBoxContainer) -> void:
-	_editor_scroll = ScrollContainer.new()
-	_editor_scroll.name = "EditorScroll"
-	_editor_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_editor_scroll = UiScale.page("EditorScroll")
 	_editor_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_editor_scroll.custom_minimum_size.x = 620
 	_editor_scroll.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -191,7 +189,11 @@ func _build_editor(parent: VBoxContainer) -> void:
 	name_row.add_child(_name_input)
 
 	_primary_select = _weapon_row("PRIMARY")
+	_primary_weight_label = _weight_label("PrimaryWeightLabel")
 	_secondary_select = _weapon_row("SECONDARY")
+	_secondary_weight_label = _weight_label("SecondaryWeightLabel")
+	_primary_select.item_selected.connect(func(_idx: int) -> void: _refresh_weapon_weights())
+	_secondary_select.item_selected.connect(func(_idx: int) -> void: _refresh_weapon_weights())
 	_forge_select = _forge_row()
 	_traversal_select = _traversal_row()
 	var trav_hint := Label.new()
@@ -235,6 +237,49 @@ func _weapon_row(label_text: String) -> OptionButton:
 	sel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(sel)
 	return sel
+
+
+## Weight readout under a weapon dropdown (Stage E, Item 7): the feel
+## wave gave every weapon a weight (Arsenal "weight" -> WeaponBase
+## weight_norm / handling), but the player never saw it. This label is
+## the one place it surfaces — right under the dropdown where the
+## weapon is chosen, refreshed live as the selection changes. The
+## value comes from the Loadouts store (Arsenal stats, with
+## WeaponBase's WEIGHT_DEFAULT fallback), never a local copy.
+func _weight_label(label_name: String) -> Label:
+	var lbl := Label.new()
+	lbl.name = label_name
+	lbl.text = "WEIGHT —"
+	StencilStyle.apply_body(lbl, 16, StencilStyle.TEXT_DIM, 2)
+	_editor.add_child(lbl)
+	return lbl
+
+
+## Display string for one weapon id's effective weight, e.g.
+## "WEIGHT 10.5 · SPEED ×0.78". The SPEED part is the weapon's ground
+## move-speed multiplier from the store (Plan-50 item 22: the player
+## speed chain WeaponBase weight_norm -> player.set_weapon_weight,
+## pinned by verify_feel_wave — LMG sprint 11.0 x 0.78), so the weight
+## number shows what it DOES. "WEIGHT —" only when the store itself is
+## unavailable (the store returns WEIGHT_DEFAULT for weight-less
+## weapons, so a Forge/mod pick still shows its effective 5.0).
+func _weight_text_for(weapon_id: String) -> String:
+	var store: Node = _store()
+	if store == null or not store.has_method("get_weapon_weight"):
+		return "WEIGHT —"
+	var text := "WEIGHT %.1f" % float(store.call("get_weapon_weight", weapon_id))
+	if store.has_method("get_weapon_speed_mult"):
+		text += " · SPEED ×%.2f" % float(store.call("get_weapon_speed_mult", weapon_id))
+	return text
+
+
+func _refresh_weapon_weights() -> void:
+	if _primary_weight_label != null and _primary_select != null:
+		_primary_weight_label.text = _weight_text_for(
+			_weapon_ids[_primary_select.selected] if _primary_select.selected >= 0 and _primary_select.selected < _weapon_ids.size() else "")
+	if _secondary_weight_label != null and _secondary_select != null:
+		_secondary_weight_label.text = _weight_text_for(
+			_weapon_ids[_secondary_select.selected] if _secondary_select.selected >= 0 and _secondary_select.selected < _weapon_ids.size() else "")
 
 
 ## Forge-preset dropdown row: NONE + every Forge menu preset label.
@@ -330,6 +375,7 @@ func _apply_scale() -> void:
 # ------------------------------------------------------------------ API
 func open() -> void:
 	visible = true
+	UiScale.prepare_menu(self)
 	_refresh()
 	_play("ui_click")
 	# Controller (v0.6.1): focus the first button (X close) so D-pad +
@@ -377,6 +423,7 @@ func _refresh() -> void:
 	_refresh_slots()
 	_refresh_list()
 	_refresh_editor_options()
+	UiScale.prepare_menu(self)
 
 
 func _refresh_slots() -> void:
@@ -537,6 +584,9 @@ func _refresh_editor_options() -> void:
 					_traversal_select.add_item(str((pair_t as Array)[1]))
 
 
+	_refresh_weapon_weights()
+
+
 func _select_traversal(tool: String) -> void:
 	if _traversal_select == null:
 		return
@@ -550,6 +600,7 @@ func _select_weapon(sel: OptionButton, weapon_id: String) -> void:
 		return
 	var idx: int = _weapon_ids.find(weapon_id)
 	sel.selected = idx if idx >= 0 else 0
+	_refresh_weapon_weights()
 
 
 func _select_forge(prompt: String) -> void:
@@ -684,6 +735,7 @@ func _set_editor_visible(show_editor: bool) -> void:
 	_title_label.text = ("NEW LOADOUT" if _editing_name.is_empty() else "EDIT LOADOUT") if show_editor else "LOADOUTS"
 	_info_label.text = "Customize your gear, then save your loadout." if show_editor else "Choose your loadout."
 	_editor.visible = show_editor
+	UiScale.prepare_menu(self)
 	_editor_scroll.visible = show_editor
 	_list_scroll.visible = not show_editor
 	for child in _new_button.get_parent().get_children():

@@ -416,6 +416,7 @@ func _ready() -> void:
 	StencilStyle.install_menu(self)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_build()
+	UiScale.prepare_menu(self)
 
 
 func _build() -> void:
@@ -433,8 +434,7 @@ func _build() -> void:
 	var vb := VBoxContainer.new()
 	vb.name = "SandboxStack"
 	vb.add_theme_constant_override("separation", 8)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := UiScale.page()
 	panel.add_child(scroll)
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(vb)

@@ -191,6 +191,17 @@ var _dead := false
 var _ads := false
 var _sprinting := false
 var _crouching := false
+# Plan-50 #27/#28: accessibility prefs, read live in apply_preferences
+# (mid-match changes apply like every other pref). Defaults reproduce
+# the pre-option behaviour exactly: hold-to-sprint/crouch, full camera
+# motion.
+var _toggle_sprint := false
+var _toggle_crouch := false
+var _camera_motion := 1.0
+var _sprint_latched := false
+var _crouch_latched := false
+var _sprint_was_pressed := false
+var _crouch_was_pressed := false
 var _sliding := false
 var _slide_time := 0.0
 var _wallrunning := false
@@ -253,6 +264,46 @@ func apply_preferences(values: Dictionary) -> void:
 	invert_y = bool(values.invert_y)
 	preferred_fov = float(values.fov)
 	ads_sensitivity = float(values.ads_sensitivity)
+	# Plan-50 #27/#28: .get with behaviour-preserving defaults so a
+	# partial values dict can never crash or change feel.
+	_toggle_sprint = bool(values.get("toggle_sprint", false))
+	_toggle_crouch = bool(values.get("toggle_crouch", false))
+	_camera_motion = clampf(float(values.get("camera_motion", 1.0)), 0.0, 1.0)
+	if not _toggle_sprint:
+		_sprint_latched = false
+	if not _toggle_crouch:
+		_crouch_latched = false
+
+
+## Plan-50 #27: pure toggle-latch step (edge toggles, cancel wins).
+## Static so headless probes can unit-test the latch without input
+## hardware. Natural cancels are the caller's existing sprint/crouch
+## blockers (ADS / crouch / slide for sprint; sprinting for crouch).
+static func toggle_latch_step(latched: bool, pressed_edge: bool, cancel: bool) -> bool:
+	if cancel:
+		return false
+	if pressed_edge:
+		return not latched
+	return latched
+
+
+## Plan-50 #28: the camera-motion scaler itself (probe hook).
+func camera_motion_scale() -> float:
+	return _camera_motion
+
+
+## Plan-50 #28: headbob amplitude _process applies at a given speed
+## factor — HEADBOB_AMP scaled by the camera_motion preference ONLY.
+## The viewmodel spring / weapon sway-bob in weapon_base.gd is a
+## different system and is deliberately NOT scaled here.
+func camera_bob_amplitude(bscale: float) -> float:
+	return HEADBOB_AMP * clampf(bscale, 0.0, 1.0) * _camera_motion
+
+
+## Plan-50 #28: landing-dip offset _update_landing applies for a fall
+## speed — the existing dip formula scaled by camera_motion.
+func camera_land_dip(fall_speed: float) -> float:
+	return -minf(fall_speed * 0.02, 0.28) * _camera_motion
 
 
 func _ready() -> void:
@@ -486,6 +537,13 @@ func class_heal_mult() -> float:
 	return PlayerClasses.get_mod(active_class_id, "heal_mult", 1.0)
 
 
+## Flat HP healed per kill (Warlock lifesteal; 0.0 for other classes).
+## Read live from the active class — EnemyBase.die() (the kill-scoring
+## choke point) calls heal(class_lifesteal()) when this is > 0.
+func class_lifesteal() -> float:
+	return float(PlayerClasses.get_mod(active_class_id, "lifesteal", 0.0))
+
+
 func class_forge_cooldown_mult() -> float:
 	return PlayerClasses.get_mod(active_class_id, "forge_cooldown_mult", 1.0)
 
@@ -563,8 +621,24 @@ func _update_sprint(wish: Vector3) -> void:
 	# the ground, so every landing braked to walk for a frame even with
 	# sprint still held. Sprint now only ends on input/ADS/crouch/slide.
 	var fwd := Input.get_action_strength("move_forward") > 0.3
-	var want := Input.is_action_pressed("sprint") and fwd and not _ads \
-		and not _crouching and not _sliding and wish.length() > 0.1
+	var pressed := Input.is_action_pressed("sprint")
+	var edge := pressed and not _sprint_was_pressed
+	_sprint_was_pressed = pressed
+	# Plan-50 #27: with toggle_sprint ON, a press flips the latch and
+	# sprint stays until the next press or a natural cancel — the same
+	# blockers that end hold-sprint (ADS, crouch, slide). The latch only
+	# replaces the "key held" term; every other condition is unchanged,
+	# and with the pref OFF (default) want is byte-identical to before.
+	# Touch shares this path: the stick presses/releases the "sprint"
+	# action by deflection, so its edges drive the latch the same way.
+	var blocked := _ads or _crouching or _sliding
+	var want: bool
+	if _toggle_sprint:
+		_sprint_latched = toggle_latch_step(_sprint_latched, edge, blocked)
+		want = _sprint_latched and fwd and not blocked and wish.length() > 0.1
+	else:
+		_sprint_latched = false
+		want = pressed and fwd and not blocked and wish.length() > 0.1
 	if want != _sprinting:
 		_sprinting = want
 		sprint_changed.emit(_sprinting)
@@ -579,6 +653,9 @@ func _update_crouch_slide(delta: float, wish: Vector3) -> void:
 		_sliding = true
 		_slide_time = 0.0
 		_crouching = false
+		# Plan-50 #27: a slide consumes the tap — it is not a crouch
+		# toggle, and it cancels any crouch latch.
+		_crouch_latched = false
 		# Goal 2: slide whoosh — one-shot fired ONCE on slide entry (a
 		# 0.7 s sample, never a loop, so nothing can stack or run forever).
 		Sfx.play_3d("slide_whoosh", global_position, -3.0)
@@ -586,9 +663,25 @@ func _update_crouch_slide(delta: float, wish: Vector3) -> void:
 		_slide_time += delta
 		if _slide_time > SLIDE_MAX_TIME or hspeed < SLIDE_END_SPEED or not is_on_floor():
 			_sliding = false
+		_crouch_was_pressed = _crouch_held()
 		return
-	_crouching = _crouch_held() and is_on_floor() \
-		and not _sprinting and wish.length() < 0.9
+	# Plan-50 #27: with toggle_crouch ON, a press flips the latch and
+	# crouch holds until the next press (sprinting cancels the latch,
+	# mirroring hold mode where crouch requires not sprinting). With
+	# the pref OFF (default) this is byte-identical to the old read.
+	# Touch shares this path: its CRCH button is hold-mode, pressing /
+	# releasing the same "crouch" action, so its edges drive the latch.
+	var held := _crouch_held()
+	var edge := held and not _crouch_was_pressed
+	_crouch_was_pressed = held
+	if _toggle_crouch:
+		_crouch_latched = toggle_latch_step(_crouch_latched, edge, _sprinting)
+		_crouching = _crouch_latched and is_on_floor() \
+			and not _sprinting and wish.length() < 0.9
+	else:
+		_crouch_latched = false
+		_crouching = held and is_on_floor() \
+			and not _sprinting and wish.length() < 0.9
 
 
 func _update_wallrun(delta: float, wish: Vector3) -> void:
@@ -834,6 +927,8 @@ func _update_jump() -> void:
 		_jump_buf = 0.0
 		_just_jumped = true
 		_walljump_cut_armed = true
+		# Plan-50 item 4: takeoff whoosh, pitched up vs the ground jump.
+		Sfx.play_2d("jump_takeoff", 0.0, 1.2)
 		return
 	if grapple.is_active():
 		grapple.release()  # release keeps momentum; jump below may still fire via coyote
@@ -845,6 +940,8 @@ func _update_jump() -> void:
 		_jump_buf = 0.0
 		_just_jumped = true
 		_walljump_cut_armed = false
+		# Plan-50 item 4: slide-hop is a ground jump — same takeoff whoosh.
+		Sfx.play_2d("jump_takeoff")
 	elif is_on_floor() or _coyote > 0.0:
 		velocity.y = JUMP_VELOCITY * class_jump_mult()
 		_coyote = 0.0
@@ -852,6 +949,8 @@ func _update_jump() -> void:
 		_sliding = false
 		_just_jumped = true
 		_walljump_cut_armed = false
+		# Plan-50 item 4: takeoff whoosh (landings already had player_land).
+		Sfx.play_2d("jump_takeoff")
 
 
 func _update_horizontal(delta: float, wish: Vector3) -> void:
@@ -1075,7 +1174,7 @@ func _update_landing(pre_vy: float) -> void:
 		var fall := -pre_vy
 		var hard := fall >= LAND_HARD_SPEED
 		landed.emit(hard)
-		_land_offset = -minf(fall * 0.02, 0.28)
+		_land_offset = camera_land_dip(fall)  # Plan-50 #28: dip scaled by camera_motion
 		Sfx.play_2d("player_land_hard" if hard else "player_land")
 		# Crouch-land (momentum fix): landing with crouch held at speed
 		# enters a slide with the landing velocity preserved — the old
@@ -1093,6 +1192,60 @@ func _update_landing(pre_vy: float) -> void:
 	_prev_vy = velocity.y
 
 
+## Per-surface footstep resolution (Item 8). Layered, first hit wins:
+## 1. Collider tag: the floor collider from the last slide collision —
+##    its "surface" metadata, its owner's, or its collision shape's
+##    ("concrete" | "dirt" | "metal"; the convention is documented in
+##    map_builder_base.gd — builders stamp their shared collision root
+##    and ground apron with the map default, and any body may override
+##    with its own tag, e.g. a metal catwalk body).
+## 2. Map default: the live map builder's `default_surface` (the same
+##    node that registers the play bounds, group "map_play_bounds").
+## 3. "concrete" fallback — the pre-Item-8 behaviour, so untagged maps
+##    (Studio / custom) sound exactly as before.
+## Static + collider-injected so headless verifiers can exercise the
+## layering without a live physics step.
+static func resolve_surface(collider: Object, shape: Object, map_default: String) -> String:
+	for src: Object in [collider, shape]:
+		var n := src as Node
+		if n != null:
+			if n.has_meta("surface"):
+				var tagged := str(n.get_meta("surface")).to_lower()
+				if tagged in ["concrete", "dirt", "metal"]:
+					return tagged
+			var own := n.owner
+			if own != null and own.has_meta("surface"):
+				var otagged := str(own.get_meta("surface")).to_lower()
+				if otagged in ["concrete", "dirt", "metal"]:
+					return otagged
+	var md := map_default.to_lower()
+	if md in ["concrete", "dirt", "metal"]:
+		return md
+	return "concrete"
+
+
+## The surface under the player right now: the most upward-facing slide
+## collision's collider (if any) layered over the live map's default.
+func _current_surface() -> String:
+	var collider: Object = null
+	var shape: Object = null
+	var best_up := 0.5  # floor-ish contacts only; walls never set the step sound
+	for i in get_slide_collision_count():
+		var col := get_slide_collision(i)
+		if col.get_normal().y > best_up:
+			best_up = col.get_normal().y
+			collider = col.get_collider()
+			shape = col.get_collider_shape()
+	# Map default comes from the bounds provider (resolved for BB-7);
+	# retry resolution if the map registered after _ready.
+	if _bounds_provider == null or not is_instance_valid(_bounds_provider):
+		_resolve_bounds()
+	var map_default := ""
+	if _bounds_provider != null and is_instance_valid(_bounds_provider):
+		map_default = str(_bounds_provider.get("default_surface"))
+	return resolve_surface(collider, shape, map_default)
+
+
 func _update_footsteps(delta: float) -> void:
 	var hs := Vector2(velocity.x, velocity.z).length()
 	if is_on_floor() and hs > 1.5 and not _sliding:
@@ -1104,13 +1257,13 @@ func _update_footsteps(delta: float) -> void:
 			# pitch/volume also scale with speed so a sprint doesn't
 			# sound like a stroll. Mix (-4 dB) + caller vol keep every
 			# step well under the gunshot reference.
-			# Per-surface note: still concrete — the map has no surface
-			# tags (single StaticBody3D ground), so true per-surface
-			# footsteps need map-side tags (coordinator follow-up).
+			# Per-surface (Item 8): the surface is resolved per step by
+			# _current_surface() — floor-collider "surface" tag first,
+			# then the live map's default_surface, then concrete.
 			var k := clampf((hs - WALK_SPEED) / maxf(SPRINT_SPEED - WALK_SPEED, 0.001), 0.0, 1.0)
 			var pitch := 1.0 + k * 0.18
 			var vol := lerpf(-4.0, -2.0, k)
-			Sfx.play_3d("footstep_concrete", global_position, vol, pitch)
+			Sfx.play_footstep(_current_surface(), global_position, vol, pitch)
 	else:
 		_step_accum = 0.0
 
@@ -1304,6 +1457,8 @@ func _take_damage_hooks() -> Array:
 func _die() -> void:
 	_dead = true
 	_clear_oob()  # BB-7: any death clears the countdown + HUD warning
+	_sprint_latched = false  # Plan-50 #27: toggle latches never survive death
+	_crouch_latched = false
 	_sliding = false
 	_end_wallrun()
 	_walljump_cut_armed = false
@@ -1341,6 +1496,8 @@ func respawn(pos: Vector3) -> void:
 	head.position.y = HEAD_HEIGHT
 	_sliding = false
 	_crouching = false
+	_sprint_latched = false  # Plan-50 #27: fresh life, latches cleared
+	_crouch_latched = false
 	_ads = false
 	_sprinting = false
 	_end_wallrun()
@@ -1403,8 +1560,12 @@ func _process(delta: float) -> void:
 	if is_on_floor() and hs > 0.5 and not _ads and not _sliding:
 		_bob_phase += hs * HEADBOB_FREQ * delta
 		var bscale := clampf(hs / SPRINT_SPEED, 0.0, 1.0)
-		bob_y = sin(_bob_phase * 2.0) * HEADBOB_AMP * bscale
-		bob_x = cos(_bob_phase) * HEADBOB_AMP * 0.6 * bscale
+		# Plan-50 #28: camera bob amplitude scaled by camera_motion
+		# (1.0 = unchanged, 0.0 = no bob). Camera only — the weapon
+		# viewmodel spring/sway in weapon_base.gd is not scaled.
+		var bob_amp := camera_bob_amplitude(bscale)
+		bob_y = sin(_bob_phase * 2.0) * bob_amp
+		bob_x = cos(_bob_phase) * bob_amp * 0.6
 	camera.position = Vector3(bob_x, bob_y + _land_offset, 0.0)
 
 	# --- head height: stand / crouch / slide ---

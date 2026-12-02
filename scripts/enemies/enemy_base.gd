@@ -67,6 +67,27 @@ const ANIM_FLINCH_DAMPING_RATIO := 0.5
 # speed (this rate, /s) instead of raw planar velocity, so stride fades
 # in/out instead of popping at starts, stops and speed changes.
 const ANIM_SPEED_SMOOTH_RATE := 10.0
+# Item 6 (Stage E deferral): locomotion softening — ordinary movement
+# must READ organic instead of snapping, without getting any less
+# threatening: top speeds, ranges, damage, HP and decision logic are
+# untouched; only how velocity/facing APPROACH their targets changes.
+# LOCOMOTION_ACCEL caps horizontal acceleration toward the desired
+# velocity (was a hard-coded 30.0 in _apply_locomotion): a grunt now
+# reaches top speed in ~0.18 s instead of ~0.14 s, and a full
+# direction reversal takes ~0.33 s instead of ~0.27 s — a visible
+# weight shift, still a crisp strafe/chase. Tune here, one place.
+const LOCOMOTION_ACCEL := 24.0
+# Flinch/knockback decay is a HIT reaction, not locomotion: it keeps
+# its old hard-coded rate exactly (named, not retuned).
+const LOCOMOTION_FLINCH_DECEL := 14.0
+# Facing: the old code lerped yaw at TURN_SMOOTH/s with no cap, so a
+# 180-degree turn covered 90% of the angle in ~0.22 s (a snap). The
+# turn is now ALSO capped at TURN_RATE rad/s (~430 deg/s): large
+# turns sweep at the cap, then ease out through the old exponential
+# as the angle closes — tracking a moving player (small angles) is
+# unchanged, about-faces read as a turn instead of a teleport.
+const TURN_RATE := 7.5
+const TURN_SMOOTH := 10.0
 const KB_BASE := 2.0              # knockback floor (impulse)
 const KB_PER_DAMAGE := 0.055      # +impulse per point of effective damage
 const KB_MAX := 10.0              # knockback ceiling (impulse)
@@ -90,6 +111,7 @@ const PERCEPTION_INTERVAL := 0.2     # LOS raycast cadence (staggered)
 const FLASH_TIME := 0.09      # legacy default; live flash is flash_time_for() (Goal 1 scaling)
 const SPAWN_TELEGRAPH_TIME := 0.5  # visible glow + sound before the enemy can act
 const BRUTE_STEP_DISTANCE := 3.0  # metres of brute travel per heavy footstep
+const STEP_AUDIBLE_RANGE := 25.0  # Plan-50 item 13: humanoid steps play only within this range of the player
 const TELEGRAPH_GLOW_SIZE := Vector3(1.1, 2.6, 1.1)
 const DEATH_TIP_TIME := 0.3      # tip-over duration before sinking
 const DEATH_SINK_TIME := 0.55
@@ -196,7 +218,7 @@ var _anim_speed := 0.0      # Stage D: smoothed planar speed fed to animate_full
 var anim_crouch := 0.0   # 1.0 while crouched (marksman aim)
 var anim_strafe := 0.0   # -1..1 lateral velocity vs facing (computed per tick)
 var aim_offset := Vector3.ZERO  # added to fire_hitscan's aim point (suppressor sweep)
-var _brute_step_accum := 0.0  # Goal 2: distance accumulator for brute footsteps
+var _brute_step_accum := 0.0  # footstep distance accumulator (Goal 2 brute; Plan-50 item 13: all classes)
 var _telegraph_glow: MeshInstance3D
 var _telegraph_mat: StandardMaterial3D
 
@@ -417,6 +439,7 @@ func activate(spawn_pos: Vector3, wave: int, mods: Dictionary) -> void:
 	accuracy = clampf(base_accuracy + 0.02 * float(wave - 1), 0.05, 0.95)
 	dead = false
 	headshot_last = false
+	last_seen_pos = Vector3.ZERO
 	_flinch = 0.0
 	attack_telegraph_t = 0.0
 	attack_telegraph_total = 0.0
@@ -446,6 +469,8 @@ func activate(spawn_pos: Vector3, wave: int, mods: Dictionary) -> void:
 	face_target = Vector3.ZERO
 	aiming = false
 	gun_burst_left = 0
+	gun_burst_t = 0.0
+	_separation = Vector3.ZERO
 	collision_layer = ENEMY_LAYER
 	collision_mask = WORLD_MASK
 	global_position = spawn_pos
@@ -463,6 +488,7 @@ func activate(spawn_pos: Vector3, wave: int, mods: Dictionary) -> void:
 		_telegraph_mat.albedo_color = _telegraph_color()
 		_telegraph_glow.visible = true
 		_telegraph_glow.transparency = 0.25
+		_telegraph_glow.scale = Vector3.ONE  # no pulse residue from the last life
 	if type_id == "brute":
 		Sfx.play_3d("juggernaut_horn", spawn_pos)
 	else:
@@ -482,6 +508,25 @@ func _recycle() -> void:
 	creature_type = base_creature_type
 	last_damage_type = ""
 	last_damage_multiplier = 1.0
+	# Plan-50 item 30 (pooled-reset audit): a recycled body is a fresh
+	# body — status effects never stick either. On the death path the
+	# StatusTicker usually clears these first (it restores blind /
+	# weaken and empties the list when it sees the corpse), but a body
+	# recycled ALIVE (WaveManager.stop_run) or before the ticker's next
+	# frame kept slow / shield / blind into its next life — and a stale
+	# blind's expiry restore overwrote the new life's wave-scaled
+	# accuracy with the captured old one. Clearing here (which also
+	# restores any scaled stats and frees the ticker) makes _recycle
+	# the single choke point. No-op when no effects are active.
+	ModStatusEffects.clear_status_effect(self, "all")
+	# Same audit: the hit flash is only cleared by the alive-physics
+	# decay, which the dead branch never reaches — every killing blow
+	# left _flash_mat on all meshes for the body's next life. Clear
+	# exactly the flash override here; other overrides (voxel cube
+	# colours on GLB-less bodies) are build state, not flash.
+	for m in _meshes:
+		if m.material_override == _flash_mat:
+			m.material_override = null
 	_telegraph_t = 0.0
 	attack_telegraph_t = 0.0
 	attack_telegraph_total = 0.0
@@ -711,6 +756,19 @@ func die() -> void:
 		DebrisPool.burst(torso_pos, _debris_colors(), 14, 4.5)
 	Game.register_kill(headshot_last, display_name)
 	if is_inside_tree() and get_node_or_null("/root/Progression") != null: get_node_or_null("/root/Progression").report_event("kill", {"headshot": headshot_last, "victim": display_name, "enemy_type": type_id})
+	# Plan-50 item 8 — Warlock lifesteal: die() is the ONE choke point
+	# where a kill is scored (register_kill + the Progression "kill"
+	# event above both credit the player unconditionally), so
+	# heal-on-kill lives here too. The amount is read LIVE from the
+	# player's class kit via the duck-typed class_*() getters
+	# (mid-match swap safe, never cached); Player.heal() applies the
+	# class heal_mult and clamps to max HP. BotFighter overrides die()
+	# without super, so bot deaths never reach this.
+	var killer := _player_node()
+	if killer != null and killer.has_method("class_lifesteal") and killer.has_method("heal"):
+		var steal := float(killer.call("class_lifesteal"))
+		if steal > 0.0:
+			killer.call("heal", steal)
 	# Goal 2: death crumble — one-shot, once per enemy (die() is guarded
 	# by the dead flag). A death event, not a hit: the HUD still solely
 	# owns the hit tick, so this never doubles a hit sound.
@@ -859,7 +917,7 @@ func _apply_locomotion(delta: float) -> void:
 	var hv := Vector2(velocity.x, velocity.z)
 	if _flinch > 0.0:
 		# Let the knockback impulse decay naturally; AI is interrupted.
-		hv = hv.move_toward(Vector2.ZERO, 14.0 * delta)
+		hv = hv.move_toward(Vector2.ZERO, LOCOMOTION_FLINCH_DECEL * delta)
 	else:
 		var sp := wish_speed if wish_speed > 0.0 else speed
 		# v0.5.5: mod status effects (slow / freeze) — the hook system
@@ -867,7 +925,13 @@ func _apply_locomotion(delta: float) -> void:
 		sp *= ModStatusEffects.speed_multiplier(self)
 		var target_v := Vector2(wish_dir.x, wish_dir.z) * sp
 		target_v += Vector2(_separation.x, _separation.z)
-		hv = hv.move_toward(target_v, 30.0 * delta)
+		# Item 6: capped-acceleration approach (LOCOMOTION_ACCEL) —
+		# horizontal only. Vertical velocity below is deliberately
+		# NOT smoothed: gravity/grounding behave exactly as before.
+		# Direct velocity impulses (knockback in take_damage, the
+		# shredder lunge) bypass this on purpose — they are telegraphed
+		# attacks / hit reactions, not locomotion.
+		hv = hv.move_toward(target_v, LOCOMOTION_ACCEL * delta)
 	velocity.x = hv.x
 	velocity.z = hv.y
 	velocity.y -= GRAVITY * delta
@@ -877,7 +941,12 @@ func _apply_locomotion(delta: float) -> void:
 		d.y = 0.0
 		if d.length_squared() > 0.04:
 			var target_yaw := atan2(-d.x, -d.z)
-			rotation.y = lerp_angle(rotation.y, target_yaw, minf(1.0, 10.0 * delta))
+			# Item 6: exponential approach (as before) but the per-tick
+			# step is clamped to TURN_RATE — see the constants above.
+			var diff := wrapf(target_yaw - rotation.y, -PI, PI)
+			var step := diff * minf(1.0, TURN_SMOOTH * delta)
+			step = clampf(step, -TURN_RATE * delta, TURN_RATE * delta)
+			rotation.y += step
 
 
 # --- firing ---------------------------------------------------------------
@@ -1026,14 +1095,10 @@ func _physics_process(delta: float) -> void:
 	_compute_separation()
 	_ai_physics(delta)
 	_apply_locomotion(delta)
-	# Goal 2: brute footsteps — heavy thuds, distance-gated (every
-	# BRUTE_STEP_DISTANCE metres, ~1.25 s at brute speed). Brute-only:
-	# a footstep layer for all types would stack with up to 10 alive.
-	if type_id == "brute" and _telegraph_t <= 0.0:
-		_brute_step_accum += Vector2(velocity.x, velocity.z).length() * delta
-		if _brute_step_accum >= BRUTE_STEP_DISTANCE:
-			_brute_step_accum = 0.0
-			Sfx.play_3d("footstep_brute", global_position, -5.0)
+	# Footsteps: Goal 2 gave the brute heavy thuds; Plan-50 item 13
+	# extends the same distance-gated mechanism to every class (see
+	# _update_footsteps / step_profile at the end of this file).
+	_update_footsteps(delta)
 	var planar := Vector2(velocity.x, velocity.z).length()
 	# Strafe lean: lateral velocity relative to facing, -1..1.
 	anim_strafe = 0.0
@@ -1060,3 +1125,93 @@ func _physics_process(delta: float) -> void:
 		"windup": windup, "strike": anim_strike, "flinch": anim_flinch,
 		"strafe": anim_strafe, "crouch": anim_crouch, "death": 0.0,
 		"aim_pitch": aim_pitch})
+
+
+# --- footsteps (Goal 2 brute + Plan-50 item 13: every class) -------------
+## Per-class footstep profile: {dist} metres of travel per step, {vol}
+## caller dB into the Sfx mix, {heavy} = the brute thud (footstep_brute)
+## instead of the surface footstep set. Heavies (brute + Warlord boss)
+## keep the Goal 2 tuning exactly (-5 dB every 3.0 m). Humanoids are
+## clearly quieter — bulwark's shield kit is the heaviest humanoid,
+## the rusher the lightest — and take the surface-appropriate step.
+func step_profile() -> Dictionary:
+	match type_id:
+		"brute", "warlord":
+			return {"dist": BRUTE_STEP_DISTANCE, "vol": -5.0, "heavy": true}
+		"bulwark":
+			return {"dist": 2.6, "vol": -13.0, "heavy": false}
+		"rusher":
+			return {"dist": 2.0, "vol": -18.0, "heavy": false}
+		"shredder":
+			return {"dist": 2.2, "vol": -17.0, "heavy": false}
+		_:
+			# grunt / marksman / suppressor + any future humanoid.
+			return {"dist": 2.2, "vol": -16.0, "heavy": false}
+
+
+## Distance-gated step driver (called once per physics tick from
+## _physics_process, after locomotion has set velocity). The accumulator
+## only advances with real travel, so a stationary enemy never steps;
+## the gate resets in activate() alongside the other per-life state.
+## Range gate: humanoid steps beyond STEP_AUDIBLE_RANGE of the player
+## are skipped entirely — with MAX_CONCURRENT = 10 alive, at most 10
+## distance-gated step calls can land per step interval, and the 3D
+## pool (16 voices, footsteps in the uncapped "other" category) is
+## never flooded by off-screen feet. Heavies keep the original
+## behaviour: no range gate (their thud is a boss/brute cue).
+func _update_footsteps(delta: float) -> void:
+	if _telegraph_t > 0.0:
+		return
+	var prof := step_profile()
+	_brute_step_accum += Vector2(velocity.x, velocity.z).length() * delta
+	if _brute_step_accum < float(prof["dist"]):
+		return
+	_brute_step_accum = 0.0
+	var vol := float(prof["vol"])
+	if bool(prof["heavy"]):
+		Sfx.play_3d("footstep_brute", global_position, vol)
+		return
+	var p := _player_node()
+	if p != null and global_position.distance_to(p.global_position) > STEP_AUDIBLE_RANGE:
+		return
+	Sfx.play_footstep(_current_surface(), global_position, vol)
+
+
+var _surface_bounds_provider: Node = null  # cached "map_play_bounds" node
+
+
+## The footstep surface under this enemy (Plan-50 item 13): the same
+## layering the player uses (Item 8) — the most upward-facing slide
+## collision's collider / shape / owner "surface" tag first, then the
+## live map's default_surface, then concrete. Kept local (a simplified
+## mirror of player.gd's resolve_surface) so EnemyBase gains no load
+## coupling to the player script.
+func _current_surface() -> String:
+	var collider: Object = null
+	var shape: Object = null
+	var best_up := 0.5  # floor-ish contacts only; walls never set the step sound
+	for i in get_slide_collision_count():
+		var col := get_slide_collision(i)
+		if col.get_normal().y > best_up:
+			best_up = col.get_normal().y
+			collider = col.get_collider()
+			shape = col.get_collider_shape()
+	for src: Object in [collider, shape]:
+		var n := src as Node
+		if n != null:
+			if n.has_meta("surface"):
+				var tagged := str(n.get_meta("surface")).to_lower()
+				if tagged in ["concrete", "dirt", "metal"]:
+					return tagged
+			var own := n.owner
+			if own != null and own.has_meta("surface"):
+				var otagged := str(own.get_meta("surface")).to_lower()
+				if otagged in ["concrete", "dirt", "metal"]:
+					return otagged
+	if _surface_bounds_provider == null or not is_instance_valid(_surface_bounds_provider):
+		_surface_bounds_provider = get_tree().get_first_node_in_group("map_play_bounds")
+	if _surface_bounds_provider != null:
+		var md := str(_surface_bounds_provider.get("default_surface")).to_lower()
+		if md in ["concrete", "dirt", "metal"]:
+			return md
+	return "concrete"

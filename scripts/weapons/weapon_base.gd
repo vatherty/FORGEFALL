@@ -32,6 +32,26 @@ const SWAY_AMOUNT := 0.010          # idle sway amplitude (radians-ish)
 const SWAY_SPEED := 1.6
 const BOB_AMOUNT := 0.022           # walk bob amplitude (meters)
 const BOB_FREQ := 9.0
+# Item1 fix (Colin 2026-12-02, on-device): the bob phase rate used to be
+# (2.0 + speed * 0.6) with NO ceiling, so at sprint (11 m/s) the bob ran
+# ~1.5x its walk rate, at wall-run entry (~13.75 m/s) ~1.8x, and any
+# overspeed fling pushed it toward the frame rate — the gun "spazzed".
+# BOB_SPEED_CAP is the highest player speed that may drive the bob
+# phase: walk (player WALK_SPEED 6.0) sits BELOW the cap, so walking
+# feel is numerically unchanged; above it, faster never oscillates
+# faster. BOB_SPEED_SMOOTH_RATE damps the speed value feeding the bob
+# (phase rate AND amplitude factor) so abrupt speed steps (sprint
+# start, landing to a stop) ramp/wind down instead of stepping.
+# Colin's second ruling (2026-12-02 13:15, after playing the 7.0 cap):
+# "the sway is still too fast when going fast maybe only allow small
+# variations." The cap is now 6.45, so the phase-rate factor tops out
+# at 2.0 + 6.45*0.6 = 5.87 vs the walk factor 5.6 — within +5% of the
+# walking rate at ANY speed (sprint, wall-run, overspeed flings). The
+# amplitude factor already saturates at 3.0 m/s, so amplitude at and
+# above walk is likewise speed-invariant; both consumers read the
+# same band-limited drive value (_bob_drive in _tick_viewmodel).
+const BOB_SPEED_CAP := 6.45         # m/s; bob phase rate caps at (2.0 + 0.6 * this) = +4.8% over walk
+const BOB_SPEED_SMOOTH_RATE := 12.0 # 1/s exponential damp on the bob speed input
 const ADS_SPREAD_MULT := 0.35
 const ADS_RECOIL_MULT := 0.7
 const ADS_SWAY_MULT := 0.25
@@ -288,6 +308,7 @@ var _air_vy := 0.0             # last airborne vertical velocity (banked fall sp
 var _was_grounded := true      # landing tracker: grounded state last tick
 var _sway_t: float = 0.0
 var _bob_t: float = 0.0
+var _bob_speed: float = 0.0 # Item1: exponentially damped player speed feeding the bob (see BOB_SPEED_*)
 var _dry_fired: bool = false
 var _flash_t: float = 0.0
 var _flash_light: OmniLight3D = null
@@ -496,6 +517,7 @@ func on_equip() -> void:
 		_land_dip_pitch_vel = 0.0
 		_air_vy = 0.0
 		_was_grounded = true
+		_bob_speed = 0.0 # Item1: no damped bob speed leaks across an equip
 		_viewmodel.position = _vm_pos
 		_viewmodel.rotation = _vm_rot
 		# If we have no camera yet (first frames), stay hidden until the
@@ -1584,15 +1606,30 @@ func _tick_viewmodel(delta: float) -> void:
 	# sway (ADS-scaled, faded in over the raise) and recoil pitch on
 	# rotation.
 	var speed := _player_speed()
-	if speed > 0.8 and not _ads:
+	# Item1 fix: damp the speed feeding the bob, then cap it for the
+	# phase. At any STEADY speed the damped value converges to the raw
+	# speed, so steady walk (and every steady speed below the cap) is
+	# numerically identical to the pre-fix tick; only transients and
+	# above-cap speeds differ. The snap keeps a stopped gun at an exact
+	# zero instead of an asymptotic tail.
+	_bob_speed = lerpf(_bob_speed, speed, 1.0 - exp(-BOB_SPEED_SMOOTH_RATE * maxf(delta, 0.0)))
+	if speed < 0.05 and _bob_speed < 0.05:
+		_bob_speed = 0.0
+	# Band-limited drive: the damped speed clamped to the narrow band
+	# around walking speed. Phase AND amplitude both read this, so
+	# neither can vary more than a small amount with player speed.
+	var _bob_drive := minf(_bob_speed, BOB_SPEED_CAP)
+	if _bob_speed > 0.8 and not _ads:
 		# BB-4×BB-5 join: a heavy gun's bob phase runs slower (it lumbers).
-		_bob_t += delta * (2.0 + speed * 0.6) * _w_bob_rate_mult
+		_bob_t += delta * (2.0 + _bob_drive * 0.6) * _w_bob_rate_mult
 	var bob_mult := ADS_BOB_MULT if _ads else 1.0
-	# BB-4×BB-5 join: bob amplitude grows with weapon weight.
+	# BB-4×BB-5 join: bob amplitude grows with weapon weight. (The
+	# amplitude factor already saturated at speed 3.0 pre-fix; feeding
+	# it the damped speed only removes the landing snap to zero.)
 	var bob := Vector3(
 		cos(_bob_t * BOB_FREQ) * BOB_AMOUNT * 0.6,
 		sin(_bob_t * BOB_FREQ * 2.0) * BOB_AMOUNT * 0.5,
-		0.0) * bob_mult * _w_bob_mult * clampf(speed / 3.0, 0.0, 1.0)
+		0.0) * bob_mult * _w_bob_mult * clampf(_bob_drive / 3.0, 0.0, 1.0)
 	# Goal 1: viewmodel recoil kick rides on top of bob (backward +Z,
 	# since forward is -Z). Its spring lives in _tick_vm_kick. BB-4
 	# Stage C: the landing dip (its own spring, _tick_land_dip) pushes

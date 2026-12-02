@@ -59,6 +59,8 @@ func _on_activated() -> void:
 	_t = 0.0
 	_fire_t = randf_range(1.0, 2.0)
 	_aim_t = 0.0
+	_move_pos = Vector3.ZERO  # item 30 audit: was never reset on recycle
+	_strafe_dir = 1.0  # item 30 audit: was never reset on recycle
 	_strafe_t = randf_range(0.8, 1.6)
 	_reposition_t = randf_range(7.0, REPOSITION_EVERY)
 	aiming = false

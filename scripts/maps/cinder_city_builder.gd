@@ -200,6 +200,7 @@ func _ready() -> void:
 	_rng.seed = MAP_SEED
 	_unit_box = BoxMesh.new()
 	_unit_box.size = Vector3.ONE
+	default_surface = "concrete"  # footstep surface: map default (Item 8)
 
 	_build_environment(0.0042, Vector3(-12, -37.5, 0), "cinder_city")  # clearer air than Dustline: 130 m sightlines; sun aimed at the Industrial Sunset photo sun (az 37.5, el 4.2 -> pitch clamped to 12). BB-6b: Camdeboo Road replaced — its horizon is a mountain range, wrong for a city.
 	_build_ground()
@@ -320,7 +321,8 @@ func _build_skybridges() -> void:
 		var c: Vector3 = br["c"]
 		var ln: float = br["len"]
 		_v(c, Vector3(ln, 0.8, 3.0), C_STEEL_D)
-		_solid(c, Vector3(ln, 0.8, 3.0))
+		# Plan-50 item 12: steel deck on a concrete-default map.
+		_solid(c, Vector3(ln, 0.8, 3.0), false, 0.0, "metal")
 		_v(c + Vector3(0, 0.6, 1.4), Vector3(ln, 0.9, 0.2), C_GUNMETAL)
 		_v(c + Vector3(0, 0.6, -1.4), Vector3(ln, 0.9, 0.2), C_GUNMETAL)
 		_g(c + Vector3(0, 1.2, 0), Vector3(ln * 0.9, 0.12, 0.12), C_FORGE)

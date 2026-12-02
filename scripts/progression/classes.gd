@@ -4,7 +4,8 @@
 # The player has ONE active class. Every class is a data definition:
 # 2-4 REAL modifiers the game applies at the exact choke points where
 # the value is used (player.gd regen / speed / jump / wall-run / heal /
-# take_damage, weapon_base.gd hitscan damage + crit, forge_manager.gd
+# take_damage, weapon_base.gd hitscan damage + crit, mod_projectile.gd
+# impact damage + crit, enemy_base.gd die() lifesteal, forge_manager.gd
 # Forge cooldown). NOTHING here is prose-only: if a modifier cannot be
 # applied by real code it is cut and documented (see DEFERRED below).
 #
@@ -36,15 +37,21 @@
 # enemy_class_tag(enemy_type) for display / Forge text, never for AI.
 #
 # DEFERRED (documented cuts, don't-fake-it rule):
-# - Warlock lifesteal (heal on kill): there is no damage-dealt / kill
-#   hook on the player (take_damage is incoming-only; kills are scored
-#   in Game/enemy code). Warlock gets +damage / +healing instead.
-# - Class damage / crit on MOD-PROJECTILE weapons: the class hook lives
-#   in WeaponBase's hitscan path (the verified choke point for every
-#   stock weapon). Mod-projectile damage is set at spawn from the mod
-#   spec and bypasses the hook — a second hook there would duplicate
-#   the choke point. Stock weapons all get the kit; mod projectiles
-#   are a follow-up if the coordinator wants it.
+# - Warlock lifesteal (heal on kill): LANDED Plan-50 item 8 (2026-12-02).
+#   The choke point turned out to exist: EnemyBase.die() is the single
+#   site where a kill is scored — Game.register_kill + the Progression
+#   "kill" XP event both fire there and credit the player
+#   unconditionally — so die() also calls the player's heal() with the
+#   kit's `lifesteal` amount, read live via class_lifesteal().
+#   BotFighter overrides die() without super (bot deaths are BotTDM's
+#   score, not the player's), so bot kills never lifesteal. MP kills
+#   (net_match mp_kill) are net code and out of scope.
+# - Class damage / crit on MOD-PROJECTILE weapons: LANDED Plan-50
+#   item 9 (2026-12-02). ModProjectile._impact() is the projectile's
+#   single damage choke point (both spawn paths — WeaponBase.
+#   _fire_projectile and ModAPI.spawn_projectile — funnel through it,
+#   and neither applies the kit at spawn), so the same duck-typed
+#   class kit block as the hitscan path runs there, once.
 # - No class changes enemy behavior, Forge build costs (budget is OFF;
 #   costs are display-only), or weapon models (voxel recolor territory,
 #   owned by camos). Wizard Forge affinity is real: Forge cooldown x0.5.
@@ -105,6 +112,9 @@ const DEFAULT_MODS: Dictionary = {
 	"regen_rate_mult": 1.0,
 	"regen_delay_mult": 1.0,
 	"heal_mult": 1.0,
+	# Flat HP healed per kill (delivered through Player.heal(), so the
+	# class's heal_mult applies on top). 0.0 = no lifesteal.
+	"lifesteal": 0.0,
 	"crit_chance": 0.0,
 	"crit_mult": 2.0,
 	"forge_cooldown_mult": 1.0,
@@ -167,8 +177,8 @@ const CLASSES: Dictionary = {
 	},
 	"warlock": {
 		"ability_bonuses": {"cha": 2},
-		"mods": {"damage_mult": 1.25, "damage_taken_mult": 1.1, "max_hp_mult": 0.85, "heal_mult": 1.25},
-		"tagline": "+25% damage, +25% healing received, -15% max HP, take 10% more damage.",
+		"mods": {"damage_mult": 1.25, "damage_taken_mult": 1.1, "max_hp_mult": 0.85, "heal_mult": 1.25, "lifesteal": 8.0},
+		"tagline": "+25% damage, +25% healing received, lifesteal (+8 HP on kill), -15% max HP, take 10% more damage.",
 	},
 	"wizard": {
 		"ability_bonuses": {"int": 2},
@@ -274,8 +284,8 @@ static func _ability_short(class_id: String) -> String:
 static func match_in_prompt(p: String) -> String:
 	var s := p.to_lower()
 	var verbs: Array = []
-	for base in ["make me", "become", "switch to", "change to", "turn into",
-			"let me be", "i want to be", "play as"]:
+	for base in ["make me", "make me into", "become", "switch to", "change to", "turn into",
+			"turn me into", "let me be", "i want to be", "play as"]:
 		verbs.append(base + " ")
 		verbs.append(base + " a ")
 		verbs.append(base + " an ")

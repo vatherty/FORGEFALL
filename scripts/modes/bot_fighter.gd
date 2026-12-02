@@ -213,8 +213,20 @@ func set_match_active(active: bool) -> void:
 
 func _on_activated() -> void:
 	_target = null
+	# Item 30 pooled-reset audit: kill attribution + last-seen + strafe
+	# direction were never reset — a respawned bot killed by the
+	# environment credited its PREVIOUS life's attacker, and hunted its
+	# previous life's last-seen position.
+	last_attacker = null
+	_last_seen = Vector3.ZERO
+	_strafe_dir = 1.0
 	_lost_t = 0.0
 	_strafe_t = 0.0
+	_patrol_pos = Vector3.ZERO
+	_aim_pos = Vector3.ZERO
+	_last_seen_chest = Vector3.ZERO
+	_last_sample_pos = Vector3.ZERO
+	_force_sample = false
 	_fire_t = randf_range(0.6, 1.4)
 	if skill_enabled:
 		# Reaction time is the skill model's wind-up; don't stack the
@@ -443,7 +455,7 @@ func _fire_at(target: Node3D) -> void:
 	EnemyTracerPool.spawn(muzzle, hit_pos, col)
 	var sfx := get_node_or_null("/root/Sfx")
 	if sfx != null and sfx.has_method("play_3d"):
-		sfx.call("play_3d", "enemy_shoot", muzzle)
+		sfx.call("play_3d", "shot_ar", muzzle)
 
 
 # --- BB-8 skill model -------------------------------------------------------
@@ -619,7 +631,7 @@ func _fire_at_skill(target: Node3D) -> void:
 	EnemyTracerPool.spawn(muzzle, hit_pos, col)
 	var sfx := get_node_or_null("/root/Sfx")
 	if sfx != null and sfx.has_method("play_3d"):
-		sfx.call("play_3d", "enemy_shoot", muzzle)
+		sfx.call("play_3d", "shot_ar", muzzle)
 
 
 func take_damage(amount: float, hit_position: Vector3, is_headshot: bool, attacker: Node = null) -> void:

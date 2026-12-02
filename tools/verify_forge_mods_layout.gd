@@ -1,21 +1,21 @@
 # verify_forge_mods_layout.gd — Forge menu Mods-tab layout verifier (v0.5.2 mirror fix).
 # Mirrors the creator-menu fix (verify_creator_fix.gd "layout" section) into
-# the Forge menu: the Mods tab's outer ScrollContainer was dropped, the
-# Mods box is the direct TabContainer child, and the mod list (ModsScroll)
-# is the only scroller. Asserts:
+# the Forge menu: the Mods tab's outer ScrollContainer was dropped and the
+# Mods box is the direct TabContainer child. Asserts:
 #   - 7 tabs, 6th tab child is a VBoxContainer named "Mods" (NOT a
 #     ScrollContainer), tab title "Mods", _mods_tab_idx == 5; 7th tab
 #     is "Class" (v0.5.8 D&D classes).
-#   - ModsScroll is the ONLY ScrollContainer under the Mods tab and gets
+#   - ModsScroll is the mod-list page node under the Mods tab and gets
 #     real height: it fills the tab-area remainder after the path label
-#     and Rescan row (baseline BEFORE the fix: exactly 0px — invisible
-#     list; AFTER: the full remainder, 74px in headless geometry).
-#     NOTE on the number: the Forge menu's TabContainer is min-sized
-#     (ContentScroll sizes Content to its content minimum), so the tab
-#     area is ~136px headless and the list gets the ~74px remainder —
-#     small but visible and scrollable, same as the other tabs. The
-#     assertion is therefore "fills the remainder + nonzero", not an
-#     absolute >100px like the creator menu (which fills the viewport).
+#     and Rescan row (baseline BEFORE the v0.5.2 fix: exactly 0px —
+#     invisible list). The assertion is "fills the remainder + nonzero",
+#     not an absolute >100px like the creator menu (which fills the
+#     viewport).
+#   - UPDATED 2026-12-02 (Colin's one-screen ruling): menus contain NO
+#     ScrollContainers at all. ModsScroll is now a UiScale.page()
+#     (MarginContainer, same node name), and this suite asserts ZERO
+#     ScrollContainers under the Mods tab instead of the old
+#     "ModsScroll is the only scroller" contract.
 #   - ModsList gets nonzero content height
 #   - ModsHintLabel keeps SIZE_EXPAND_FILL and renders horizontal
 #     (>= 40px wide); the Rescan row stays < 100px tall (was ~1617px
@@ -95,11 +95,11 @@ func _check_layout() -> void:
 	_check(tabs.get_tab_title(5) == "Mods", tag + ": Mods tab title is 'Mods' (got '%s')" % tabs.get_tab_title(5))
 	var tab_child := tabs.get_child(5) as Control
 	_check(tab_child is VBoxContainer, tag + ": Mods tab child is a VBoxContainer, not a wrapping ScrollContainer (got %s)" % tab_child.get_class())
-	_check(not (tab_child is ScrollContainer), tag + ": Mods tab has NO wrapping ScrollContainer (list is the only scroller)")
+	_check(not (tab_child is ScrollContainer), tag + ": Mods tab has NO wrapping ScrollContainer")
 	var scrolls: Array = []
 	_find_all_named(tab_child, "ModsScroll", scrolls)
-	_check(scrolls.size() == 1 and scrolls[0] is ScrollContainer, tag + ": exactly one ModsScroll under the Mods tab")
-	var scroll := _find_named(_menu, "ModsScroll") as ScrollContainer
+	_check(scrolls.size() == 1 and not (scrolls[0] is ScrollContainer), tag + ": exactly one ModsScroll page under the Mods tab (not a ScrollContainer)")
+	var scroll := _find_named(_menu, "ModsScroll") as Control
 	_check(scroll != null, tag + ": ModsScroll exists")
 	var path_lbl := _find_named(_menu, "ModsPathLabel") as Label
 	var row := _find_named(_menu, "ModsRescanRow") as Control
@@ -120,7 +120,7 @@ func _check_layout() -> void:
 			scroll_count += 1
 		for c in n.get_children():
 			stack.append(c)
-	_check(scroll_count == 1, tag + ": exactly 1 ScrollContainer under the Mods tab (got %d)" % scroll_count)
+	_check(scroll_count == 0, tag + ": zero ScrollContainers under the Mods tab (got %d)" % scroll_count)
 	var mods_list := _find_named(_menu, "ModsList") as VBoxContainer
 	_check(mods_list != null, tag + ": ModsList exists")
 	if mods_list != null:

@@ -20,6 +20,10 @@ camera feature, with its own comfort controls.
 
 - Effects default to **off**. Disabling the master switch or setting intensity
   to zero hides the filter and disables its screen copy completely.
+- While the master switch is off, the Effects tab's sub-controls (look,
+  intensity, lightweight mode and the treatment toggles) are greyed out:
+  they keep their stored values, but nothing is applied until the master
+  switch is turned back on.
 - One active look runs in one CanvasItem pass, with one explicit BackBufferCopy.
   Filters do not stack additional screen-copy passes.
 - Lightweight mode is on by default. It omits Bodycam's two extra red/blue

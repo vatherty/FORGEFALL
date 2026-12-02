@@ -26,6 +26,21 @@ Run focused tests:
 /path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_behaviors.gd
 /path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_content_workshop.gd
 /path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_ai.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_ai_capture.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_ai_live.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_ai_workflow.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_asset_stage2.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_behavior_branching.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_behavior_history.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_character_motion.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_content_import.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_end_to_end.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_gizmo_scale.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_mcp.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_performance.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_transactions.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_visual.gd
+/path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path studio --script res://verify_workshop_visual.gd
 /path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path . --script res://tools/verify_studio_game.gd
 /path/to/Godot_v4.7.2-stable_linux.x86_64 --headless --path . --script res://tools/verify_studio_content.gd
 /path/to/Godot_v4.7.2-stable_linux.x86_64 --path . --script res://tools/verify_studio_house.gd  # visible renderer required
@@ -33,4 +48,4 @@ Run focused tests:
 
 The **Workshop** button opens a separate voxel asset workspace. New assets start with one voxel. Choose Place, Erase, Paint, Sculpt, Fill, Smooth, or Deform; select a box, sphere, or cylinder brush and radius; and edit by XYZ or left drag on the model. A drag is one undo step. Mirror toggles reflect a brush around coordinate zero. Fill recolors a connected group of voxels that share the starting material. Erase, Paint, and Fill target the hit voxel; other tools work against the hit face. Choose a palette material and edit its color. Sculpt uses the add brush; Smooth removes isolated tips and closes tightly surrounded gaps within its sphere; Deform moves the selected layer one voxel in the chosen direction when every shifted voxel has room. Layers can be added, renamed, reordered, merged into the previous layer, and hidden in the workshop preview; all layers publish into the native mesh. Collision can be enabled or disabled separately on each layer. Set Pivot at XYZ shifts the mesh origin. The whole asset collision can be Static or None. Named attachments at XYZ can be added, edited, or deleted and publish as `Marker3D` nodes. Reference images are copied into `assets/studio/references/` and shown in the workshop; Save Thumbnail writes a PNG under `assets/studio/thumbnails/`. Reference images and thumbnails are authoring aids and are not embedded in the generated scene. Save writes a stable asset document under `assets/studio/assets/`. Publish creates a chunk-meshed native scene and catalog entry. In the map workspace, **+ Asset** places a linked instance. Republishing an asset refreshes those instances when the map scene loads.
 
-Published maps are native scenes with collision, transforms, lights, volumes, navigation regions, gameplay markers, and optional behavior scripts. The Forgefall deploy picker lists published Studio maps; a native test deploys one, spawns the player at its marker, and interacts with a generated behavior. The **Behaviors** workspace edits graph documents and GDScript, **Content** authors animated assets, characters, and weapons, and **AI Assist** previews optional map proposals as one undoable change. Publishing currently needs a Godot editor executable; set `GODOT_EDITOR_PATH` if Studio is launched from a packaged executable. The Web build offers JSON map import, editing, and download without native scene publication. See `BEHAVIORS.md`, `RELEASE.md`, and `plan.md` for commands, scope, and remaining acceptance gates.
+Published maps are native scenes with collision, transforms, lights, volumes, navigation regions, gameplay markers, and optional behavior scripts. The Forgefall deploy picker lists published Studio maps; a native test deploys one, spawns the player at its marker, and interacts with a generated behavior. The **Behaviors** workspace edits graph documents and GDScript, **Content** authors animated assets, characters, and weapons, and **AI Assist** previews optional map proposals as one undoable change. Publishing currently needs a Godot editor executable; set `GODOT_EDITOR_PATH` if Studio is launched from a packaged executable. The Web build offers JSON map import, editing, and download without native scene publication.

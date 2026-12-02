@@ -61,6 +61,7 @@ func _on_activated() -> void:
 	_t = 0.0
 	_fire_t = 0.4
 	_zig_phase = randf() * TAU
+	_strafe_dir = 1.0  # item 30 audit: was never reset on recycle
 	_strafe_t = 0.0
 	_lost_t = 0.0
 	_grenade_t = randf_range(5.0, 9.0)

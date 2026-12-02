@@ -66,6 +66,7 @@ func _on_activated() -> void:
 	_t = 0.0
 	_fire_t = 1.2
 	_aim_t = 0.0
+	_strafe_dir = 1.0  # item 30 audit: was never reset on recycle
 	_strafe_t = 0.0
 	_slam_t = 0.0
 	_slam_cooldown = 2.0  # no instant slam on spawn — the player gets a look first

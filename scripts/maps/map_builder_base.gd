@@ -67,18 +67,29 @@ func _pick(arr: Array):
 	return arr[_rng.randi_range(0, arr.size() - 1)]
 
 
-func _solid(center: Vector3, size: Vector3, nav := false, rot_y := 0.0) -> void:
+func _solid(center: Vector3, size: Vector3, nav := false, rot_y := 0.0, surface := "") -> void:
 	if rot_y == 0.0:
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
 		bs.size = size
 		cs.shape = bs
 		cs.position = center
-		_collision_root.add_child(cs)
+		if surface != "":
+			# Plan-50 item 12: footstep-surface override (see the surface
+			# note at default_surface). The shape must NOT ride the shared
+			# _collision_root: the resolver reads the COLLIDER first, and
+			# the root carries the map default, which would shadow any
+			# per-shape tag. Tagged solids ride a dedicated per-surface
+			# body whose meta the resolver reads instead.
+			_surface_body(surface).add_child(cs)
+		else:
+			_collision_root.add_child(cs)
 	else:
 		var body := StaticBody3D.new()
 		body.position = center
 		body.rotation.y = rot_y
+		if surface != "":
+			body.set_meta("surface", surface)  # Plan-50 item 12 (see above)
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
 		bs.size = size
@@ -89,10 +100,30 @@ func _solid(center: Vector3, size: Vector3, nav := false, rot_y := 0.0) -> void:
 		_nav_boxes.append([center, size])
 
 
-func _cover(vox: Vector3i, palette: Array, hp: float, pos: Vector3, rot_y := 0.0) -> void:
+# Plan-50 item 12: one dedicated StaticBody3D per footstep-surface
+# override id ("concrete" | "dirt" | "metal"), created lazily and tagged
+# with that surface, so structures whose material differs from the map
+# default (concrete stairs in the metal Factory, a steel skybridge in
+# concrete Cinder City) resolve correctly through the Item 8 layering.
+var _surface_bodies: Dictionary = {}
+
+
+func _surface_body(surface: String) -> StaticBody3D:
+	var body := _surface_bodies.get(surface) as StaticBody3D
+	if body == null:
+		body = StaticBody3D.new()
+		body.name = "SurfaceBody_%s" % surface
+		body.set_meta("surface", surface)
+		add_child(body)
+		_surface_bodies[surface] = body
+	return body
+
+
+func _cover(vox: Vector3i, palette: Array, hp: float, pos: Vector3, rot_y := 0.0, break_sound := "cover_break") -> void:
 	var c := DestructibleCover.new()
 	c.vox_size = vox
 	c.palette.assign(palette)
+	c.break_sound_id = break_sound
 	c.hp = hp
 	c.position = pos
 	c.rotation.y = rot_y
@@ -124,6 +155,22 @@ func _wall(center: Vector3, size: Vector3, color: Color) -> void:
 var play_bounds := AABB()
 var has_play_bounds := false
 
+# ------------------------------------------------------------------ footstep surfaces
+# Per-surface footstep convention (Item 8): a walkable collision body may
+# carry a "surface" metadata value — "concrete" | "dirt" | "metal" — via
+# set_meta("surface", ...). The player (player.gd _current_surface())
+# checks the floor collider's tag first, then falls back to this map
+# default, then to "concrete". Every builder's ground slab lives on the
+# ONE shared _collision_root body, so _build_environment() stamps that
+# body with the map's default_surface: subclass builders assign
+# default_surface BEFORE calling _build_environment() (Dustline, which
+# predates this base, mirrors the same stamp in its own builder).
+# Plan-50 item 12: a structure whose material DIFFERS from the map
+# default passes surface= to _solid(); its shape then rides a dedicated
+# per-surface body (see _surface_body) instead of the shared root, whose
+# default tag would otherwise shadow the override in the resolver.
+var default_surface := "concrete"
+
 
 ## Register this map's combat-area AABB (world space; builders build at
 ## the origin, so local == world). Call once from _ready().
@@ -140,13 +187,13 @@ func set_play_bounds(bounds: AABB) -> void:
 ## exactly at y) hides the overlap seam, and outside the step down is
 ## imperceptible while the collision stays continuous.
 func _build_ground_apron(color: Color, size := 900.0, y := 0.0) -> void:
-	build_ground_apron(self, color, size, y)
+	build_ground_apron(self, color, size, y, default_surface)
 
 
 ## Static form so Dustline (which predates this base class and keeps
 ## its own builder) builds the identical apron. Returns the apron root
 ## (name "GroundApron": ApronMesh + ApronCollision children).
-static func build_ground_apron(parent: Node3D, color: Color, size: float, y: float) -> Node3D:
+static func build_ground_apron(parent: Node3D, color: Color, size: float, y: float, surface := "concrete") -> Node3D:
 	var apron := Node3D.new()
 	apron.name = "GroundApron"
 	parent.add_child(apron)
@@ -164,6 +211,7 @@ static func build_ground_apron(parent: Node3D, color: Color, size: float, y: flo
 	apron.add_child(mi)
 	var body := StaticBody3D.new()
 	body.name = "ApronCollision"
+	body.set_meta("surface", surface)  # footstep surface tag (see default_surface)
 	var cs := CollisionShape3D.new()
 	cs.name = "ApronShape"
 	var shape := BoxShape3D.new()
@@ -416,6 +464,9 @@ func _build_environment(fog_density := 0.0075, sun_angle := Vector3(-48, -32, 0)
 
 	_collision_root = StaticBody3D.new()
 	_collision_root.name = "StaticCollision"
+	# Footstep surface tag: the ground slab (and every other solid) rides
+	# this one body, so it carries the map's default surface.
+	_collision_root.set_meta("surface", default_surface)
 	add_child(_collision_root)
 
 	_nav_region = NavigationRegion3D.new()

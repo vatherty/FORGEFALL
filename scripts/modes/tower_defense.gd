@@ -2,8 +2,10 @@
 #
 # TD is its own SP mode with its own purpose-built map (TD map builder),
 # NOT a reskin of Base Defense. Loop: BUILD phase (Forge menu
-# auto-opens — Forge building is TD-only, see ForgeGate) -> COMBAT wave
-# -> wave cleared -> next build phase. The player defends a core with
+# auto-opens — Forge building is TD-only, see ForgeGate) -> player
+# presses READY -> COMBAT wave -> wave cleared -> next build phase
+# (which again waits for READY: no wave ever auto-starts in TD — see
+# the Ready gate section). The player defends a core with
 # HP; the run ends when the core falls. Player death does NOT end the
 # run — the player redeploys after RESPAWN_DELAY.
 #
@@ -47,6 +49,7 @@ signal core_damaged(core_hp: float, core_max_hp: float)
 signal wave_survived(wave: int)
 signal tower_defense_over(waves_survived: int, score: int)
 signal enemy_leaked(core_hp: float, core_max_hp: float)
+signal ready_pressed(next_wave: int)
 
 ## Core HP. 1000 = 10 leaks at wave 1 (100 each) — an undefended core
 ## always falls, but a few leaks are survivable.
@@ -65,6 +68,23 @@ const WAVE_CLEAR_BONUS_PER_WAVE := 50
 var running := false
 ## "build" | "combat" | "over".
 var phase := "build"
+## Ready gate (Colin 2026-12-02: "you have to press ready for the
+## first and subsequent waves"). True while the build phase is waiting
+## on the player: NO wave ever auto-starts in TD. The WaveManager's
+## 20 s build timer is held (its _process is disabled — see
+## _hold_wave_manager) for as long as this is true, so the build phase
+## lasts indefinitely; press_ready() releases the hold and lets the
+## timer expire immediately. Nothing else in the run ticks on the
+## build timer: Forge budget is granted per wave CLEARED (Game
+## .clear_wave), never per second, so idling forever earns nothing,
+## costs nothing, and cannot soft-lock. Scope: the hold lives in THIS
+## mode, so it applies wherever TowerDefenseMode runs — SP TD and MP
+## TD co-op alike (in MP each peer's WaveManager is local-only, so
+## each peer readies its own local horde; the host's phase still
+## replicates via MPModes' core snapshot). Other WaveManager modes
+## (Survival / Base Defense / Zombies) never instance this mode and
+## keep their auto-start untouched.
+var awaiting_ready := true
 var wave := 0
 var core_hp := CORE_MAX_HP
 var waves_survived := 0
@@ -75,6 +95,8 @@ var _core_mat: StandardMaterial3D = null
 var _chip_layer: CanvasLayer = null
 var _chip_label: Label = null
 var _chip_text := ""
+var _ready_button: Button = null
+var _held_wm: Node = null
 var _end_screen: Control = null
 var _end_stats: Label = null
 var _respawn_t := -1.0
@@ -100,22 +122,31 @@ func _ready() -> void:
 	_apply_traversal_choice()
 	running = true
 	phase = "build"
+	awaiting_ready = true
 	# Sync with the WaveManager: its first build phase started before
 	# this node existed (Main wires waves before modes). If it is
 	# already in combat, start there instead of faking a build phase.
 	var wm := _wave_manager()
 	if wm != null and wm.get("in_build_phase") == false and int(wm.get("wave_number")) > 0:
 		phase = "combat"
+		awaiting_ready = false
 		wave = int(wm.get("wave_number"))
 	else:
+		_hold_wave_manager()
 		_open_forge()
 	_announce("TOWER DEFENSE", "BUILD, THEN DEFEND THE CORE")
+	_update_ready_ui()
 	tower_defense_started.emit()
 
 
 func _process(delta: float) -> void:
 	if not running:
 		return
+	# Ready gate: keep the WaveManager's build timer held for the
+	# whole build phase (idempotent; also covers build phases that
+	# began via the wave_cleared signal between frames).
+	if phase == "build" and awaiting_ready:
+		_hold_wave_manager()
 	if _respawn_t > 0.0:
 		_respawn_t -= delta
 		if _respawn_t <= 0.0:
@@ -131,8 +162,15 @@ func _on_build_phase_started(_seconds: int) -> void:
 	if not running or phase == "over":
 		return
 	phase = "build"
+	# Ready gate: EVERY build phase (first and subsequent) waits for
+	# the player — the WaveManager's countdown is held, not started.
+	# (_seconds is the manager's nominal intermission length; TD no
+	# longer honours it.)
+	awaiting_ready = true
+	_hold_wave_manager()
 	_open_forge()
 	_update_chip()
+	_update_ready_ui()
 
 
 func _on_wave_started(n: int) -> void:
@@ -140,6 +178,9 @@ func _on_wave_started(n: int) -> void:
 		return
 	wave = n
 	phase = "combat"
+	awaiting_ready = false
+	_release_wave_manager()
+	_update_ready_ui()
 	_close_forge()
 	_announce("WAVE %d — DEFEND THE CORE" % n, "CORE %d / %d" % [int(ceil(core_hp)), int(CORE_MAX_HP)])
 
@@ -175,6 +216,80 @@ func _do_respawn() -> void:
 		var m := spawns[randi() % spawns.size()] as Node3D
 		pos = m.global_position
 	player.call("respawn", pos)
+
+
+# --- Ready gate: no wave starts until the player says so ---------------------
+
+## Hold the WaveManager: disabling its _process freezes the build
+## timer (_build_t) exactly where it is. Its spawn pacing / enrage
+## timers also pause, which is inert during a build phase (empty
+## queue, no live wave). Idempotent and safe with no manager present
+## (bare-tree / verifier instances).
+func _hold_wave_manager() -> void:
+	var wm := _wave_manager()
+	if wm == null:
+		return
+	_held_wm = wm
+	if wm.is_processing():
+		wm.set_process(false)
+
+
+## Release the hold (wave starting, run over, or this mode leaving
+## the tree). Safe when nothing is held.
+func _release_wave_manager() -> void:
+	if _held_wm != null and is_instance_valid(_held_wm):
+		(_held_wm as Node).set_process(true)
+	_held_wm = null
+
+
+## The Ready control's action (button press, ui_accept shortcut, or a
+## direct call from tests). Only valid in a build phase that is still
+## waiting; returns false otherwise so double-presses are harmless.
+## Releases the WaveManager hold and arms its build timer to expire
+## on its next tick, so the wave starts through the manager's normal
+## _start_wave path (queue, horn, headline, wave_started signal).
+## With no live manager (bare tree), the wave is started through the
+## Game signal directly so Ready can never soft-lock.
+func press_ready() -> bool:
+	if not running or phase != "build" or not awaiting_ready:
+		return false
+	awaiting_ready = false
+	var next_wave := wave + 1
+	_update_ready_ui()
+	ready_pressed.emit(next_wave)
+	var wm := _wave_manager()
+	if wm != null and bool(wm.get("running")) and bool(wm.get("in_build_phase")):
+		wm.set("_build_t", 0.05)
+		_release_wave_manager()
+	else:
+		_release_wave_manager()
+		Game.wave_started.emit(next_wave)
+	return true
+
+
+func _on_ready_button_pressed() -> void:
+	press_ready()
+
+
+## Keyboard / controller shortcut for the Ready control: ui_accept
+## (Enter / pad A per InputBindings) while a build phase waits.
+## _unhandled_input so focused UI (the Forge menu, the Ready button
+## itself) consumes the event first and this never double-fires.
+func _unhandled_input(event: InputEvent) -> void:
+	if not running or phase != "build" or not awaiting_ready:
+		return
+	if event.is_action_pressed("ui_accept"):
+		press_ready()
+		get_viewport().set_input_as_handled()
+
+
+## Ready button state: visible only while a build phase waits, and
+## its label names the wave it will start.
+func _update_ready_ui() -> void:
+	if _ready_button == null or not is_instance_valid(_ready_button):
+		return
+	_ready_button.visible = running and phase == "build" and awaiting_ready
+	_ready_button.text = "READY — START WAVE %d" % (wave + 1)
 
 
 # --- Leaks: enemies reaching the core are destroyed at it -------------------
@@ -232,6 +347,9 @@ func _damage_core(amount: float) -> void:
 
 func _defeat() -> void:
 	phase = "over"
+	awaiting_ready = false
+	_release_wave_manager()
+	_update_ready_ui()
 	_respawn_t = -1.0
 	_close_forge()
 	for wm in get_tree().get_nodes_in_group("wave_manager"):
@@ -274,7 +392,7 @@ func _spawn_core() -> void:
 	cyl.bottom_radius = 2.4
 	cyl.height = 0.18
 	ring.mesh = cyl
-	ring.position.y = 0.09
+	ring.position.y = 0.08  # bottom embedded 10 mm (was exactly on y=0, coplanar with the plaza/ground tops)
 	var ring_mat := StandardMaterial3D.new()
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring_mat.albedo_color = Color(0.23, 0.25, 0.27)
@@ -343,6 +461,24 @@ func _build_chip() -> void:
 	_chip_label.add_theme_constant_override("shadow_offset_x", 2)
 	_chip_label.add_theme_constant_override("shadow_offset_y", 2)
 	_chip_layer.add_child(_chip_label)
+	# Ready control (Ready gate): a real button in TD's own chip
+	# layer, centred under the core-HP readout. Visible only while a
+	# build phase waits; the label names the wave it starts. Mouse /
+	# touch clickable (the build phase has the Forge menu open, so a
+	# cursor is up); Enter / pad A also triggers it via
+	# _unhandled_input.
+	_ready_button = Button.new()
+	_ready_button.name = "ReadyButton"
+	_ready_button.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_ready_button.offset_left = -190.0
+	_ready_button.offset_right = 190.0
+	_ready_button.offset_top = 88.0
+	_ready_button.offset_bottom = 140.0
+	StencilStyle.primary_button(_ready_button)
+	_ready_button.add_theme_font_size_override("font_size", 26)
+	_ready_button.text = "READY — START WAVE 1"
+	_ready_button.pressed.connect(_on_ready_button_pressed)
+	_chip_layer.add_child(_ready_button)
 	_update_chip()
 
 
@@ -351,12 +487,13 @@ func _update_chip() -> void:
 		return
 	var text := "CORE %d / %d   —   WAVE %d" % [int(ceil(core_hp)), int(CORE_MAX_HP), maxi(wave, 1)]
 	if phase == "build":
-		text += "   —   BUILD PHASE"
+		text += "   —   BUILD PHASE — PRESS READY FOR WAVE %d" % (wave + 1)
 	elif phase == "over":
 		text = "CORE DESTROYED"
 	if text != _chip_text:
 		_chip_text = text
 		_chip_label.text = text
+	_update_ready_ui()
 
 
 # --- End screen ----------------------------------------------------------------
@@ -440,6 +577,7 @@ func _on_retry() -> void:
 	waves_survived = 0
 	wave = 0
 	phase = "build"
+	awaiting_ready = true
 	_respawn_t = -1.0
 	_update_core_visual()
 	_update_chip()
@@ -451,7 +589,15 @@ func _on_retry() -> void:
 	else:
 		_open_forge()
 		_announce("TOWER DEFENSE", "BUILD, THEN DEFEND THE CORE")
+	_update_ready_ui()
 	tower_defense_started.emit()
+
+
+func _exit_tree() -> void:
+	# Never leave a WaveManager frozen behind us: if this mode dies
+	# mid-build-phase (quit to menu frees Main's children in arbitrary
+	# order), the hold goes with it.
+	_release_wave_manager()
 
 
 func _on_quit() -> void:

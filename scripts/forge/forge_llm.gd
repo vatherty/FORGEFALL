@@ -200,7 +200,7 @@ CATALOG — build ONLY from these blocks. Never invent targets, params, blocks, 
   - ranger: Hunter's Mark. +10% crit chance, +5% damage, +8% move speed, +5% jump. Ability +2 DEX, +1 WIS.
   - rogue: Sneak Attack. +25% crit chance, +60% crouch speed, take 15% less damage while crouching, +5% move speed. Ability +2 DEX.
   - sorcerer: Wild surge. +20% damage, +50% regen, +5% move speed, take 15% more damage. Ability +2 CHA.
-  - warlock: Eldritch pact. +25% damage, +25% healing received, -15% max HP, take 10% more damage. Ability +2 CHA.
+  - warlock: Eldritch pact. +25% damage, +25% healing received, lifesteal (+8 HP on kill), -15% max HP, take 10% more damage. Ability +2 CHA.
   - wizard: Forge affinity. +10% damage, Forge cooldown halved, -15% max HP, take 20% more damage. Ability +2 INT.
 - enemy_mod: params {"mod":"weaken"}. Player requisitions may ONLY weaken enemies — never enrage. Cost 150. action "modify".
 - enemy_spawn: params {"type":"grunt"|"rusher"|"marksman"|"brute"|"shredder"|"suppressor"|"bulwark"|"warlord","count":1-6,"creature_type": optional one of the 14 D&D types below}. Spawns hostile enemies for target practice / a challenge. Cost 150. action "spawn". The "type" is the enemy CHASSIS (how it fights); "creature_type" is the D&D 5e type tag (what it IS — drives its real immunities, see CREATURE TYPES). "spawn an undead brute" -> {"type":"brute","count":1,"creature_type":"undead"}. "a fiend warlord" -> {"type":"warlord","count":1,"creature_type":"fiend"}. Omit "creature_type" for plain militia (humanoid).
@@ -376,6 +376,19 @@ func _extract_spec(text: String) -> Dictionary:
 	if not (d.has("action") and d.has("target")):
 		return {}
 	d["spec_version"] = 1
+	# Plan-50 #23: the LLM path shares the fuzzy resolver — a model
+	# that emits a near-miss weapon_id ("trid", "judg") gets the one
+	# confident completion instead of a strict-gate rejection. Only a
+	# UNIQUE confident match is substituted; anything else is left
+	# untouched for validate_modspec to reject visibly.
+	if str(d.get("target", "")) == "weapon" and d.get("params") is Dictionary:
+		var wparams: Dictionary = d["params"]
+		var wid := str(wparams.get("weapon_id", ""))
+		if not wid.is_empty() and not (wid in WEAPON_POWER):
+			var resolved := fuzzy_resolve_weapon(wid)
+			if not resolved.is_empty():
+				wparams["weapon_id"] = resolved
+				d["params"] = wparams
 	return d
 
 
@@ -1138,6 +1151,131 @@ static func _offline_enemy_spawn(p: String) -> Dictionary:
 	return _spec("spawn", "enemy_spawn", params, COST_SPAWN_ENEMIES)
 
 
+## Plan-50 #23 FUZZY ALIAS COMPLETION: tolerant weapon-name matching,
+## used ONLY after every exact id/alias check has failed (exact wins —
+## see _offline_weapon_id and _extract_spec). Two confident-only steps
+## against the known terms below (Forge ids, Arsenal ids, display-name
+## words, and the natural aliases the exact matcher already knows):
+##   (a) PREFIX: the query is a prefix of terms belonging to exactly
+##       ONE weapon ("trid" -> trident, "judg" -> judge). A prefix of
+##       terms from two or more weapons is AMBIGUOUS and returns ""
+##       ("si" prefixes sidearm/sniper/six-shooter — never guess).
+##   (b) EDIT DISTANCE (Levenshtein): tokens of 5+ chars only, distance
+##       <= 1 (5-6 chars) or <= 2 (7+ chars), and the best distance must
+##       belong to exactly ONE weapon ("mantcore" -> manticore). A tie
+##       returns "". Short tokens get no edit distance at all — "call"
+##       is distance 1 from "claw" and must never become a Raptor.
+## Anything else returns "" and the prompt fails visibly as before: a
+## wrong guess is worse than no build.
+const WEAPON_FUZZY_TERMS := {
+	"manticore": ["manticore", "ar7", "assault rifle", "rifle"],
+	"longeye": ["longeye", "lr8", "sniper", "sniper rifle", "dmr", "marksman", "marksman rifle"],
+	"breacher": ["breacher", "sg12", "shotgun"],
+	"hornet": ["hornet", "smg9", "smg", "submachine"],
+	"p9": ["p9", "pistol", "sidearm", "handgun"],
+	"raptor": ["raptor", "claw"],
+	"lmg": ["lmg", "anvil", "machine gun", "minigun"],
+	"trident": ["trident", "br3", "burst", "burst rifle"],
+	"judge": ["judge", "hv44", "revolver", "six-shooter", "six shooter", "heavy revolver"],
+}
+
+
+## Fuzzy-resolves ONE typed name (a single word or a known multi-word
+## alias phrase) to a Forge weapon id, or "" when there is no unique
+## confident match. See WEAPON_FUZZY_TERMS for the matching rules.
+static func fuzzy_resolve_weapon(query: String) -> String:
+	var t := query.to_lower().strip_edges()
+	if t.length() < 2:
+		return ""
+	# (0) Exact term — same answer the exact matcher would give.
+	var exact: Array[String] = []
+	for wid in WEAPON_FUZZY_TERMS:
+		for term in (WEAPON_FUZZY_TERMS[wid] as Array):
+			if t == str(term) and not exact.has(str(wid)):
+				exact.append(str(wid))
+	if exact.size() == 1:
+		return exact[0]
+	if exact.size() > 1:
+		return ""
+	# (a) Unique prefix across all known terms.
+	var prefixed: Array[String] = []
+	for wid in WEAPON_FUZZY_TERMS:
+		for term in (WEAPON_FUZZY_TERMS[wid] as Array):
+			if str(term).begins_with(t) and not prefixed.has(str(wid)):
+				prefixed.append(str(wid))
+	if prefixed.size() == 1:
+		return prefixed[0]
+	if prefixed.size() > 1:
+		return ""  # Ambiguous prefix — never guess.
+	# (b) Unique best edit distance (longer tokens only, see header).
+	if t.length() < 5:
+		return ""
+	var max_dist := 1 if t.length() <= 6 else 2
+	var best := max_dist + 1
+	var best_ids: Array[String] = []
+	for wid in WEAPON_FUZZY_TERMS:
+		for term in (WEAPON_FUZZY_TERMS[wid] as Array):
+			# Compare against the whole term and each word of it, so a
+			# typo in "revolver" matches the "heavy revolver" phrase.
+			var cands: Array = [str(term)]
+			for word in str(term).split(" "):
+				if not cands.has(word):
+					cands.append(word)
+			for cand in cands:
+				var d := _levenshtein(t, str(cand))
+				if d < best:
+					best = d
+					best_ids = [str(wid)]
+				elif d == best and not best_ids.has(str(wid)):
+					best_ids.append(str(wid))
+	if best <= max_dist and best_ids.size() == 1:
+		return best_ids[0]
+	return ""
+
+
+## Fuzzy resolution over a whole prompt: every word is tried, and the
+## prompt resolves only when all confident hits agree on ONE weapon
+## (two different weapons named — even fuzzily — is a refusal to guess).
+static func fuzzy_resolve_weapon_in_prompt(p: String) -> String:
+	var rx := RegEx.new()
+	if rx.compile("[a-z0-9]+") != OK:
+		return ""
+	var found := ""
+	for m in rx.search_all(p):
+		var r := fuzzy_resolve_weapon(m.get_string())
+		if r.is_empty():
+			continue
+		if found.is_empty():
+			found = r
+		elif found != r:
+			return ""
+	return found
+
+
+## Classic Levenshtein distance (insert/delete/substitute, cost 1).
+static func _levenshtein(a: String, b: String) -> int:
+	if a == b:
+		return 0
+	if a.is_empty():
+		return b.length()
+	if b.is_empty():
+		return a.length()
+	var prev: Array[int] = []
+	var cur: Array[int] = []
+	for j in range(b.length() + 1):
+		prev.append(j)
+		cur.append(0)
+	for i in range(1, a.length() + 1):
+		cur[0] = i
+		for j in range(1, b.length() + 1):
+			var sub := 0 if a[i - 1] == b[j - 1] else 1
+			cur[j] = mini(mini(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + sub)
+		var tmp := prev
+		prev = cur
+		cur = tmp
+	return prev[b.length()]
+
+
 ## Offline weapon resolution shared by the composition check and (via the
 ## chain in _fallback_spec) plain weapon prompts. "" when no weapon.
 static func _offline_weapon_id(p: String) -> String:
@@ -1158,6 +1296,12 @@ static func _offline_weapon_id(p: String) -> String:
 		return "trident"
 	if _ph(p, ["judge", "revolver", "six-shooter", "six shooter"]):
 		return "judge"
+	# Plan-50 #23: fuzzy completion BEFORE the generic catch-all below —
+	# a confident fuzzy hit ("trid") is a stronger signal than the bare
+	# word "gun", and the generic branch must not swallow it.
+	var fuzzy := fuzzy_resolve_weapon_in_prompt(p)
+	if not fuzzy.is_empty():
+		return fuzzy
 	if _ph(p, ["rifle", "gun", "weapon", "armed"]):
 		return "manticore"
 	return ""
@@ -1430,9 +1574,9 @@ static func _fallback_spec_inner(prompt: String) -> Dictionary:
 		return _spec("spawn", "structure", {"shape": "wall", "position": "near_player"}, COST_STRUCTURE_WALL)
 	if _ph(p, ["cover", "barrier", "blockade", "hide"]):
 		return _spec("spawn", "cover", {"shape": "wall", "size_voxels": [8, 5, 2], "position": "near_player", "hp": 250}, COST_WALL)
-	if _ph(p, ["chopper", "helicopter", "heli", "air support"]):
+	if _ph(p, ["chopper", "helicopter", "heli", "air support", "gunship"]):
 		return _spec("spawn", "killstreak", {"streak": "chopper", "target": "auto"}, COST_CHOPPER)
-	if _ph(p, ["airstrike", "air strike", "bomb", "carpet"]):
+	if _ph(p, ["airstrike", "air strike", "air raid", "bomb", "carpet"]):
 		return _spec("spawn", "killstreak", {"streak": "airstrike", "target": "marked"}, COST_AIRSTRIKE)
 	if _ph(p, ["uav", "drone", "reveal", "recon", "scan", "show enemies", "spot", "surveillance"]):
 		return _spec("spawn", "killstreak", {"streak": "uav", "target": "auto"}, COST_UAV)
@@ -1457,29 +1601,14 @@ static func _fallback_spec_inner(prompt: String) -> Dictionary:
 		return _spec("spawn", "pickup", {"kind": "ammo", "position": "near_player"}, COST_PICKUP)
 	if _ph(p, ["health", "heal", "medic", "medkit", "patch me", "hurt"]):
 		return _spec("spawn", "pickup", {"kind": "health", "position": "near_player"}, COST_PICKUP)
-	for wid in ["manticore", "longeye", "breacher", "hornet", "p9", "raptor", "lmg", "trident", "judge"]:
-		if wid in p:
-			return _spec("spawn", "weapon", {"weapon_id": wid}, weapon_cost(wid))
-	if "shotgun" in p:
-		return _spec("spawn", "weapon", {"weapon_id": "breacher"}, weapon_cost("breacher"))
-	if "sniper" in p or "dmr" in p or "marksman rifle" in p or "sniper rifle" in p:
-		return _spec("spawn", "weapon", {"weapon_id": "longeye"}, weapon_cost("longeye"))
-	if _ph(p, ["smg", "submachine"]):
-		return _spec("spawn", "weapon", {"weapon_id": "hornet"}, weapon_cost("hornet"))
-	if _ph(p, ["pistol", "sidearm", "handgun"]):
-		return _spec("spawn", "weapon", {"weapon_id": "p9"}, weapon_cost("p9"))
-	if _ph(p, ["lmg", "machine gun", "minigun"]):
-		return _spec("spawn", "weapon", {"weapon_id": "lmg"}, weapon_cost("lmg"))
-	# New weapons by alias: "burst rifle" / "trident" -> BR-3 Trident,
-	# "judge" / "revolver" -> HV-44 Judge. Checked before the generic
-	# "rifle"/"gun" branch (which would swallow "burst rifle" as a
-	# manticore) and after the specific branches above.
-	if _ph(p, ["trident", "burst", "three-round", "3-round", "three round"]):
-		return _spec("spawn", "weapon", {"weapon_id": "trident"}, weapon_cost("trident"))
-	if _ph(p, ["judge", "revolver", "six-shooter", "six shooter"]):
-		return _spec("spawn", "weapon", {"weapon_id": "judge"}, weapon_cost("judge"))
-	if _ph(p, ["rifle", "gun", "weapon", "armed"]):
-		return _spec("spawn", "weapon", {"weapon_id": "manticore"}, weapon_cost("manticore"))
+	# Plain weapon prompts share the ONE resolver with the composition
+	# check above: exact ids/aliases first ("burst rifle" -> trident,
+	# "judge"/"revolver" -> judge, generic "rifle"/"gun" -> manticore
+	# LAST so it cannot swallow a specific alias), with Plan-50 #23
+	# fuzzy completion in between — see _offline_weapon_id.
+	var plain_wid := _offline_weapon_id(p)
+	if not plain_wid.is_empty():
+		return _spec("spawn", "weapon", {"weapon_id": plain_wid}, weapon_cost(plain_wid))
 	# NOTE: "enrage" maps to weaken — player requisitions may only weaken
 	# (enrage is director-only and rejected in validation).
 	if _ph(p, ["weaken", "enrage", "soften", "kill them", "take them out", "wreck them"]):
@@ -1533,7 +1662,7 @@ MODAPI — the ONLY functions a script mod may call (via the `api` argument). Ne
 - spawn_cover(shape: String, size_voxels: Vector3i, hp: float, position: Vector3) -> Node — destructible voxel cover slab; shape wall|tower|barricade, size each 1-12, hp 50-500.
 - spawn_pickup(kind: String, position: Vector3) -> Node — ammo|health pickup.
 - spawn_turret(position: Vector3, duration_sec: float, damage_mult: float, range_mult: float) -> Node — sentry turret; duration 5-120.
-- give_weapon(weapon_id: String, damage_mult: float, range_mult: float, mag_mult: float) -> bool — give a base weapon (manticore|longeye|breacher|hornet|p9|raptor|lmg), tuned by multipliers (1.0 = stock).
+- give_weapon(weapon_id: String, damage_mult: float, range_mult: float, mag_mult: float) -> bool — give a base weapon (manticore|longeye|breacher|hornet|p9|raptor|lmg|trident|judge), tuned by multipliers (1.0 = stock).
 - fire_effect(kind: String, position: Vector3, radius: float, damage: float, duration_sec: float = 20.0, element: String = "fire") -> void — "explosion" (radius + damage), "smoke" (duration_sec), or "elemental" (a one-shot elemental burst of `element` at position: radius + damage, one hit).
 - spawn_elemental_emitter(element: String, position: Vector3, radius: float, duration_sec: float, damage_per_sec: float) -> Node — persistent elemental emitter field: voxel particles + one elemental damage type + radius + duration, damaging ENEMIES ONLY inside the radius every 0.5 s. element: fire|cold|lightning|acid|poison|radiant|necrotic|thunder|force|water. ELEMENTAL EMITTER CATALOG (all elements + what each does): fire = fire damage + burn rider (damage over time); cold = cold damage + slow rider (x0.6 speed); lightning = lightning damage + knockback rider, x1.5 + chains to the nearest other enemy within 3 m for 50% vs WET targets; acid = acid damage + weaken rider (damage dealt x0.7); poison = poison damage + poison rider (damage over time + slow x0.85); radiant = radiant damage + blind rider (accuracy x0.5); necrotic = necrotic damage + +1 exhaustion level per hit; thunder = thunder damage + heavy knockback + brief prone; force = force damage (direct) + knockback — pure kinetic shove; water = small water damage + slow x0.6 + EXTINGUISHES burn + marks targets WET 4 s (lightning conducts off wet: x1.5 + chain). Water does NOT clear poison, bleed, or any other DOT. Emitters damage ENEMIES ONLY (never the player).
 - announce(title: String, subtitle: String) -> void — HUD banner.

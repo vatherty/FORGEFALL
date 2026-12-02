@@ -6,6 +6,9 @@
 #   budget-off: builds free (never blocked), no budget UI visible.
 #   aliases: "give me a burst rifle" -> Trident, "give me a judge" -> Judge,
 #     an installed mod name resolves in the offline parser.
+#   parser-coverage: every class id + documented class alias resolves
+#     from a natural phrasing ("make me a rogue"), and uav/airstrike/
+#     chopper resolve from their natural call-ins (Plan-50 #40).
 #   ghost-edit: ghost preview with validity tint; move/rotate/delete on a
 #     placed structure.
 #   destructible: damage -> destroyed at 0 HP; repair restores HP.
@@ -251,6 +254,7 @@ func _initialize() -> void:
 	if _manager_script != null:
 		_manager = _manager_script.new() as Node
 	_static_aliases()
+	_static_parser_coverage()
 	_static_per_weapon_costs()
 	_static_ghost_edit_presence()
 	_static_build_codes_presence()
@@ -296,6 +300,71 @@ func _static_aliases() -> void:
 	var llm_src := _src("res://scripts/forge/forge_llm.gd")
 	_check("aliases", llm_src.contains("ModLoader") and (llm_src.contains("find_mod") or llm_src.contains("get_enabled_mods") or llm_src.contains("get_mods")),
 		"aliases: forge_llm.gd consults ModLoader for mod-name resolution")
+
+
+## Plan-50 #40: offline-parser coverage for CLASS names and KILLSTREAK
+## names (the "aliases" section covers weapons + installed mods). Every
+## PlayerClasses id must resolve from a natural phrasing, the documented
+## class aliases must land on their ids, and uav/airstrike/chopper must
+## resolve from their natural call-ins — so parser drift (a renamed id,
+## a swallowed branch) fails here instead of in Colin's hands.
+func _static_parser_coverage() -> void:
+	if _llm == null:
+		_check("parser-coverage", false, "parser-coverage: no ForgeLLM instance (setup failed)")
+		return
+	var class_cases := {
+		"make me a barbarian": "barbarian",
+		"make me a bard": "bard",
+		"make me a cleric": "cleric",
+		"become a druid": "druid",
+		"make me a fighter": "fighter",
+		"switch to monk": "monk",
+		"make me a paladin": "paladin",
+		"make me a ranger": "ranger",
+		"make me a rogue": "rogue",
+		"make me a sorcerer": "sorcerer",
+		"make me a warlock": "warlock",
+		"make me a wizard": "wizard",
+		# Documented aliases (PlayerClasses.ALIASES) + verb forms.
+		"make me a mage": "wizard",
+		"make me a thief": "rogue",
+		"make me a priest": "cleric",
+		"make me a warrior": "fighter",
+		"make me a hunter": "ranger",
+		"make me a barb": "barbarian",
+		"turn me into a paladin": "paladin",
+		"i want to be a rogue": "rogue",
+	}
+	for prompt in class_cases:
+		var spec: Dictionary = _llm.call("parse_offline", prompt)
+		var got := ""
+		if not spec.has("_error") and str(spec.get("target", "")) == "class":
+			got = str((spec.get("params", {}) as Dictionary).get("class_id", ""))
+		_check("parser-coverage", got == str(class_cases[prompt]),
+			"parser-coverage: '%s' -> class '%s' (got '%s')" % [prompt, str(class_cases[prompt]), got])
+	# Negative: a non-class fantasy name must NOT resolve to a class.
+	var necro: Dictionary = _llm.call("parse_offline", "make me a necromancer")
+	_check("parser-coverage", str(necro.get("target", "")) != "class",
+		"parser-coverage: 'make me a necromancer' does not invent a class (target=%s)" % str(necro.get("target", "")))
+	var streak_cases := {
+		"call a uav": "uav",
+		"send a drone": "uav",
+		"call a recon drone": "uav",
+		"call an airstrike": "airstrike",
+		"call in an air strike": "airstrike",
+		"call an air raid": "airstrike",
+		"call a chopper": "chopper",
+		"call a helicopter": "chopper",
+		"call a gunship": "chopper",
+		"call in air support": "chopper",
+	}
+	for prompt in streak_cases:
+		var spec: Dictionary = _llm.call("parse_offline", prompt)
+		var got := ""
+		if not spec.has("_error") and str(spec.get("target", "")) == "killstreak":
+			got = str((spec.get("params", {}) as Dictionary).get("streak", ""))
+		_check("parser-coverage", got == str(streak_cases[prompt]),
+			"parser-coverage: '%s' -> streak '%s' (got '%s')" % [prompt, str(streak_cases[prompt]), got])
 
 
 func _static_per_weapon_costs() -> void:
@@ -1656,7 +1725,7 @@ func _voice_arm_transcript_only(transcript: String) -> void:
 
 func _finish() -> void:
 	print("VERIFY_FORGE_BATCH: sections:")
-	for section in ["budget-off", "aliases", "ghost-edit", "destructible", "mp-sync", "per-weapon-costs", "presets", "build-codes", "creator", "voice-confirm", "setup"]:
+	for section in ["budget-off", "aliases", "parser-coverage", "ghost-edit", "destructible", "mp-sync", "per-weapon-costs", "presets", "build-codes", "creator", "voice-confirm", "setup"]:
 		var p := int(_sec_pass.get(section, 0))
 		var f := int(_sec_fail.get(section, 0))
 		if p + f > 0:

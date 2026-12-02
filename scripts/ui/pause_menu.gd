@@ -29,8 +29,7 @@ func _build() -> void:
 	for edge in ["left", "right", "top", "bottom"]:
 		margin.add_theme_constant_override("margin_" + edge, 32)
 	add_child(margin)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := UiScale.page()
 	margin.add_child(scroll)
 	var buttons := VBoxContainer.new()
 	buttons.custom_minimum_size.x = 420
@@ -38,7 +37,7 @@ func _build() -> void:
 	buttons.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 12)
-	scroll.add_child(buttons)
+	scroll.add_child(buttons)  # one-screen page (was ScrollContainer)
 	var title := Label.new()
 	title.text = "PAUSED"
 	title.add_theme_font_override("font", preload("res://assets/ui/fonts/BarlowCondensed-Bold.ttf"))
@@ -72,6 +71,7 @@ func _build() -> void:
 	controls.pressed.connect(_on_controls)
 	_options_box.add_child(controls)
 	_resume_button.grab_focus()
+	UiScale.prepare_menu(self)
 
 
 func _menu_button(text: String) -> Button:

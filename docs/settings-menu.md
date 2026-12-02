@@ -11,6 +11,10 @@ AI SETTINGS shortcut. Changes apply immediately and persist on this device.
 - Mobile: touch look sensitivity, button opacity, and supported-device vibration.
 - Effects: screen-filter enable/disable, five looks, intensity, lightweight mode,
   and optional lens, grain, vignette, fringing and scanline treatments.
+  While the master effects switch is off, every sub-control below it (look,
+  intensity, lightweight mode and the treatment toggles) is greyed out: the
+  stored values are kept, but nothing is applied until the master switch is
+  turned back on.
 - Forge AI: masked DeepSeek key entry, show entered key, save, and remove.
 
 The DeepSeek key is saved separately in `user://forge_config.json`; both online

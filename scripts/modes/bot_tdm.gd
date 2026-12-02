@@ -53,6 +53,12 @@ var running := false
 ## The traversal choice this run started with (from the loadout).
 var traversal_tool := "grapple"
 
+func _init() -> void:
+	# The HUD finds the live match through this group to render the
+	# TDM topbar (team scores / kill target) from get_state().
+	add_to_group("bot_tdm")
+
+
 var _respawns: Array = []  # {bot: BotFighter, t: float}
 var _player_respawn_t := -1.0
 var _last_player_attacker: Node = null
@@ -108,6 +114,7 @@ func start(traversal: String = "grapple") -> bool:
 		Game.player_died.connect(_on_player_died)
 	_spawn_bots()
 	running = true
+	_refresh_hud_topbar()
 	_announce("TEAM DEATHMATCH", "FIRST TO %d KILLS WINS — ALPHA VS BRAVO" % SCORE_LIMIT)
 	return true
 
@@ -291,6 +298,8 @@ func record_kill(killer_team: int, victim_team: int, killer_name: String, victim
 	for h in get_tree().get_nodes_in_group("hud"):
 		if h.has_method("add_killfeed"):
 			h.call("add_killfeed", "%s ▸ %s  (ALPHA %d — %d BRAVO)" % [killer_name, victim_name, team_scores[0], team_scores[1]])
+		if h.has_method("refresh_topbar"):
+			h.call("refresh_topbar")
 	if team_scores[killer_team] >= SCORE_LIMIT:
 		_end_match(killer_team)
 
@@ -323,11 +332,20 @@ func get_state() -> Dictionary:
 	return {
 		"running": running,
 		"team_scores": team_scores.duplicate(),
+		"score_limit": SCORE_LIMIT,
 		"bots_total": bots.size(),
 		"bots_alive": alive,
 		"traversal_tool": traversal_tool,
 		"bot_difficulty": bot_difficulty,
 	}
+
+
+## Ask the HUD to re-render its topbar from this match's state
+## (team scores / kill target — see HUD.refresh_topbar's TDM branch).
+func _refresh_hud_topbar() -> void:
+	for h in get_tree().get_nodes_in_group("hud"):
+		if h.has_method("refresh_topbar"):
+			h.call("refresh_topbar")
 
 
 func _announce(title: String, subtitle: String) -> void:

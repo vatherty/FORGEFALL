@@ -272,6 +272,7 @@ func _ready() -> void:
 	StencilStyle.install_menu(self)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_build()
+	UiScale.prepare_menu(self)
 	_refresh_mods()
 	_refresh_export_picker()
 	_restore_edit_state()
@@ -338,10 +339,9 @@ func _build() -> void:
 	_build_import_export_tab()
 
 
-func _tab_scroll(tab_name: String) -> ScrollContainer:
-	var scroll := ScrollContainer.new()
-	scroll.name = tab_name
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+func _tab_scroll(tab_name: String) -> MarginContainer:
+	# One screen per tab (2026-12-02): clipped page, not a scroller.
+	var scroll := UiScale.page(tab_name)
 	_tabs.add_child(scroll)
 	return scroll
 
@@ -625,10 +625,7 @@ func _build_mods_tab() -> void:
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	StencilStyle.apply_body(hint, 17, StencilStyle.TEXT_DIM, 2)
 	row.add_child(hint)
-	var list_scroll := ScrollContainer.new()
-	list_scroll.name = "ModsListScroll"
-	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var list_scroll := UiScale.page("ModsListScroll")
 	box.add_child(list_scroll)
 	_mods_list = VBoxContainer.new()
 	_mods_list.name = "ModsList"

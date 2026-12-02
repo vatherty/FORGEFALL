@@ -50,11 +50,24 @@ const SPAWN_DOORS := [Vector3(0, 0, -59.6), Vector3(0, 0, 59.6)]
 const LANE_WIDTH := 5.0
 const NAV_STEP := 2.0
 
+# Z-fight bookkeeping (Colin 2026-12-02: "a lot of z clipping on the
+# tower defense map in the middle"). Lane treads are 5 m squares stepped
+# every NAV_STEP (2 m), so neighbours overlap heavily; segment joints
+# and the two lanes' shared core endpoint used to stack EXACT duplicate
+# treads, and every tread / plaza plate shared the y=0 / y=0.03 planes
+# with the ground slab. Fixes below: exact-duplicate tread positions
+# are paved once (_tread_seen), consecutive treads alternate a 6 mm
+# height step so overlapping tops are never coplanar (_tread_index),
+# and the plaza plates sit at their own heights (see _build_core_plaza).
+var _tread_index := 0
+var _tread_seen := {}
+
 
 func _ready() -> void:
 	_rng.seed = MAP_SEED
 	_unit_box = BoxMesh.new()
 	_unit_box.size = Vector3.ONE
+	default_surface = "concrete"  # footstep surface: map default (Item 8)
 
 	_build_environment(0.006, Vector3(-14, -73, 0), "tower_defense")  # light aimed at the Citrus Orchard glow (az 73, el 14; sun itself is behind the cloud deck)
 	_build_ground()
@@ -84,6 +97,8 @@ func _build_ground() -> void:
 
 
 func _build_lanes() -> void:
+	_tread_index = 0
+	_tread_seen.clear()
 	for lane in [LANE_NORTH, LANE_SOUTH]:
 		for i in range(lane.size() - 1):
 			_pave_segment(lane[i], lane[i + 1])
@@ -97,10 +112,25 @@ func _pave_segment(a: Vector3, b: Vector3) -> void:
 	for i in steps + 1:
 		var t := float(i) / float(steps)
 		var p := a.lerp(b, t)
+		# Exact-duplicate positions (segment joints; the core, where
+		# BOTH lanes end) are paved once only — stacked identical boxes
+		# were the worst centre z-fighting offender.
+		var key := "%d,%d" % [int(round(p.x * 10.0)), int(round(p.z * 10.0))]
+		if _tread_seen.has(key):
+			continue
+		_tread_seen[key] = true
 		# Visual tread: flat paver, alternating tint per step so the
-		# lane reads as a path, not a slab.
+		# lane reads as a path, not a slab. Consecutive treads alternate
+		# a 6 mm height step (global counter, so the alternation holds
+		# across segment joints too): overlapping 5 m squares stepped
+		# 2 m apart can then never present coplanar top faces. The
+		# tread is 60 mm thick and sunk so its bottom embeds into the
+		# ground/plaza instead of resting exactly on the y=0 plane.
+		# Visual only — nav is the ribbon at NAV_Y, pathing unchanged.
 		var tint := C_CONCRETE_D if (i % 2 == 0) else C_TAN_D
-		_v(Vector3(p.x, 0.015, p.z), Vector3(LANE_WIDTH, 0.03, LANE_WIDTH), tint)
+		var ty := 0.028 + float(_tread_index % 2) * 0.006
+		_tread_index += 1
+		_v(Vector3(p.x, ty, p.z), Vector3(LANE_WIDTH, 0.06, LANE_WIDTH), tint)
 	# Edge glow dots at the segment ends (lane readability).
 	_g(Vector3(a.x, 0.06, a.z), Vector3(0.5, 0.06, 0.5), C_FORGE)
 
@@ -108,13 +138,23 @@ func _pave_segment(a: Vector3, b: Vector3) -> void:
 func _build_core_plaza() -> void:
 	# Plaza disc (visual only — nav is the ribbons, which reach the
 	# core; the plaza itself needs no separate nav region).
-	_v(Vector3(0, -0.2, 0), Vector3(18, 0.4, 18), C_CONCRETE)
-	_v(Vector3(0, 0.015, 0), Vector3(16, 0.03, 16), C_CONCRETE_D)
+	# Z-fight separation (2026-12-02): the base plate's top used to sit
+	# at y=0.0 — exactly coplanar with the ground slab's top over the
+	# whole 18x18 plate — and the inner plate spanned y=0..0.03, sharing
+	# BOTH planes (its bottom with ground+base tops, its top with every
+	# lane tread top). Now each surface owns a height: ground top 0.0,
+	# plaza base top 0.02, inner plate top 0.05 (its bottom is embedded
+	# 2 mm into the base, not resting on it), lane tread tops
+	# 0.058/0.064 (see _pave_segment). No two overlapping top faces in
+	# the plaza share a plane.
+	_v(Vector3(0, -0.18, 0), Vector3(18, 0.4, 18), C_CONCRETE)
+	_v(Vector3(0, 0.034, 0), Vector3(16, 0.032, 16), C_CONCRETE_D)
 	# Pedestal ring the mode's core sits in + corner glow.
 	_g(Vector3(0, 0.1, 0), Vector3(5.0, 0.08, 5.0), C_FORGE)
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
-			_v(Vector3(sx * 3.4, 0.6, sz * 3.4), Vector3(0.7, 1.2, 0.7), C_GUNMETAL)
+			# Pillar bottoms embedded 10 mm (were exactly on y=0).
+			_v(Vector3(sx * 3.4, 0.59, sz * 3.4), Vector3(0.7, 1.2, 0.7), C_GUNMETAL)
 			_g(Vector3(sx * 3.4, 1.25, sz * 3.4), Vector3(0.5, 0.1, 0.5), C_FORGE)
 
 

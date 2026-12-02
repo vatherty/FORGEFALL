@@ -73,6 +73,7 @@ func _notification(what: int) -> void:
 
 func open() -> void:
 	visible = true
+	UiScale.prepare_menu(self)
 	InputBindings.grab_first_focus(self)
 	_reset_armed = false
 	if _reset_button != null:
@@ -243,8 +244,7 @@ func _build() -> void:
 	for edge in ["left", "right", "top", "bottom"]:
 		margin.add_theme_constant_override("margin_" + edge, 48)
 	add_child(margin)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := UiScale.page()
 	margin.add_child(scroll)
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL

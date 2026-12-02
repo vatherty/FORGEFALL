@@ -136,16 +136,17 @@ const C_COG := Color("4a4f56")
 var collision_footprints: Array = []
 
 
-func _solid(center: Vector3, size: Vector3, nav := false, rot_y := 0.0) -> void:
+func _solid(center: Vector3, size: Vector3, nav := false, rot_y := 0.0, surface := "") -> void:
 	if rot_y == 0.0:
 		collision_footprints.append([center, size])
-	super._solid(center, size, nav, rot_y)
+	super._solid(center, size, nav, rot_y, surface)
 
 
 func _ready() -> void:
 	_rng.seed = MAP_SEED
 	_unit_box = BoxMesh.new()
 	_unit_box.size = Vector3.ONE
+	default_surface = "metal"  # footstep surface: map default (Item 8)
 
 	_build_environment(0.0095, Vector3(-23, -33, 0), "factory")  # hazier than Foundry: interior factory air; light aimed at the overcast bright patch (az 33, el 23)
 	_build_ground()
@@ -254,7 +255,8 @@ func _build_catwalks() -> void:
 				var top := 1.4 * float(i + 1)
 				var cx := dir * (20.55 + float(i) * 1.1)
 				_v(Vector3(cx, top * 0.5, sz), Vector3(1.1, top, 2.0), C_CONCRETE)
-				_solid(Vector3(cx, top * 0.5, sz), Vector3(1.1, top, 2.0))
+				# Plan-50 item 12: concrete steps on a metal-default map.
+				_solid(Vector3(cx, top * 0.5, sz), Vector3(1.1, top, 2.0), false, 0.0, "concrete")
 				_nav_boxes.append([Vector3(cx, top, sz), Vector3(1.1, 0.2, 2.0)])
 			# Stair handrail posts (visual only).
 			for i in 3:

@@ -649,6 +649,15 @@ def build_all():
     jn = amod(jn, exp_decay(len(jn), 0.09))
     sounds["jump_land"] = fade_edges(normalize(add(jl, amod(jn, [0.7] * len(jn))), 0.88))
 
+    # Jump takeoff: soft cloth/air whoosh — bandpassed noise with a fast
+    # attack and short decay, peak kept low (the mix table seats it under
+    # the footsteps; it is the quiet mirror of jump_land).
+    jt = white(0.30, 104)
+    jt = highpass(jt, 500.0)
+    jt = lowpass(jt, 3200.0)
+    jt = amod(jt, amod(attack(len(jt), 0.03), exp_decay(len(jt), 0.07, delay_s=0.03)))
+    sounds["jump_takeoff"] = fade_edges(normalize(jt, 0.7))
+
     # --- UI -------------------------------------------------------------------------
     sounds["ui_click"] = click(0.07, 3000.0, seed=110, body_f=600.0)
     hv = tone(1800, 1800, 0.06, "sine")
@@ -669,6 +678,41 @@ def build_all():
     uv = amod(uv, exp_decay(len(uv), 0.3))
     sounds["uav_online"] = fade_edges(normalize(uv, 0.85))
     sounds["pickup"] = note_seq([(659.25, 0.8), (987.77, 1.0)], 0.20, 0.13)
+
+    # Chopper call-in sting (Plan-50 item 3): rotor-swash — lowpassed noise
+    # chopped at blade rate (~13 Hz) swelling in over a low thump, with a
+    # quiet rising tone tail (radio ascent). ~1.5 s, MW2 sting language.
+    cs = [0.0] * _n(1.5)
+    chop = white(1.5, 130)
+    chop = lowpass(chop, 850.0)
+    chop_am = [(0.5 + 0.5 * math.sin(2 * math.pi * 13.0 * i / SR)) ** 2
+               for i in range(len(chop))]
+    chop = amod(chop, chop_am)
+    chop = amod(chop, amod(attack(len(chop), 0.30), exp_decay(len(chop), 0.55, delay_s=0.30)))
+    place(cs, chop, 0.0, 0.9)
+    cth = tone(64, 38, 1.5, "sine")
+    cth = amod(cth, exp_decay(len(cth), 0.35))
+    place(cs, cth, 0.0, 0.8)
+    crt = tone(320, 940, 0.7, "sine")
+    crt = amod(crt, amod(attack(len(crt), 0.10), exp_decay(len(crt), 0.25, delay_s=0.10)))
+    place(cs, crt, 0.55, 0.22)
+    sounds["chopper_sting"] = fade_edges(normalize(tanh_clip(cs, 1.2), 0.92))
+
+    # Chopper rotor loop (Plan-50 item 3): steady blade-chop bed while the
+    # chopper is on station. 2.0 s = exactly 26 chop cycles at 13 Hz, so
+    # the AM phase meets itself at the seam; make_loop smooths the noise.
+    rl = [0.0] * _n(2.0)
+    rnoise = white(2.0, 131)
+    rnoise = lowpass(rnoise, 800.0)
+    r_am = [(0.5 + 0.5 * math.sin(2 * math.pi * 13.0 * i / SR)) ** 2
+            for i in range(len(rnoise))]
+    rnoise = amod(rnoise, r_am)
+    place(rl, rnoise, 0.0, 0.85)
+    rsub = tone(55, 55, 2.0, "sine")
+    rsub = amod(rsub, [0.75 + 0.25 * math.sin(2 * math.pi * 13.0 * i / SR)
+                       for i in range(len(rsub))])
+    place(rl, rsub, 0.0, 0.4)
+    sounds["chopper_rotor_loop"] = normalize(make_loop(rl, 0.25), 0.7)
 
     # --- Ambience / music ---------------------------------------------------------------
     wind = white(8.0, 200)

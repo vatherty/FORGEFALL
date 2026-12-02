@@ -340,7 +340,7 @@ func spawn_turret(position: Vector3, duration_sec: float, damage_mult: float, ra
 
 
 ## Give the player a base weapon, tuned by the multipliers (1.0 = stock).
-## weapon_id is a Forge id (manticore/longeye/breacher/hornet/p9/raptor/lmg).
+## weapon_id is a Forge id (manticore/longeye/breacher/hornet/p9/raptor/lmg/trident/judge).
 ## False when there is no player / WeaponManager / unknown weapon.
 ## Gives the player a weapon with optional multipliers + fire mode.
 ## fire_mode: "" (keep base) or "auto"|"semi"|"burst"|"bolt"|"pump".

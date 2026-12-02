@@ -4,7 +4,7 @@
 #   Sfx.play_2d(id, vol_db, pitch)          — non-positional (UI, player feedback, music stingers)
 #   Sfx.play_3d(id, pos, vol_db, pitch)     — positional (world sounds: shots, explosions, footsteps)
 #   Sfx.play_music(id, vol_db) / Sfx.stop_music()
-#   Sfx.play_footstep(surface, pos)         — "concrete" | "dirt" | "metal"
+#   Sfx.play_footstep(surface, pos, vol_db, pitch) — "concrete" | "dirt" | "metal"
 #   Sfx.set_volumes(master_db, sfx_db, music_db, ui_db)
 #   Sfx.set_muted(m) / Sfx.toggle_mute()
 #
@@ -22,6 +22,7 @@ const MAX_VOL_DB := 6.0           # clamp ceiling for set_volumes
 const SFX_3D_UNIT_SIZE := 12.0    # 3D attenuation: distance at which falloff is "1 unit"
 const SFX_3D_MAX_DISTANCE := 90.0 # 3D voices cut past this range (saves mixing CPU)
 const AMBIENT_WIND_DB := -8.0     # wind bed: audible, always under the gunshots
+const MUSIC_DRONE_DB := -10.0     # menu drone bed: under even the wind
 const AMBIENT_POLL_SEC := 0.25    # how often to check gameplay start/stop for wind
 
 # C3 mix table: per-id dB offsets applied in play_2d/play_3d/start_loop_2d.
@@ -52,6 +53,11 @@ const MIX_DB: Dictionary = {
 	# Player feedback: footsteps audible but clearly under gunfire.
 	"footstep_concrete": -4.0, "footstep_dirt": -4.0, "footstep_metal": -4.0,
 	"footstep_brute": -2.0, "jump_land": -2.0,
+	# Plan-50 item 4: takeoff whoosh sits UNDER the footsteps (-4 dB).
+	"jump_takeoff": -6.0,
+	# Plan-50 item 3: chopper call-in sting cuts like the wave horn; the
+	# rotor bed stays well under the action while the chopper is up.
+	"chopper_sting": -2.0, "chopper_rotor_loop": -8.0,
 	# Goal 2 integration: Worker B's new movement/enemy one-shots.
 	"slide_whoosh": -3.0, "wallrun_scrape": -3.0,
 	"enemy_death": -2.0, "spawn_telegraph": -3.0,
@@ -110,6 +116,8 @@ const SOUND_IDS: Array[String] = [
 	"ui_click", "ui_hover", "ui_confirm",
 	"forge_success", "forge_fail", "killstreak_ready", "uav_online", "pickup",
 	"ambient_wind_loop", "music_drone_loop",
+	# Plan-50 items 3+4: chopper sting + rotor loop, jump takeoff whoosh.
+	"chopper_sting", "chopper_rotor_loop", "jump_takeoff",
 ]
 
 # Aliases for SFX ids assumed by other workers (player/UI/weapons) that map
@@ -135,13 +143,19 @@ const SFX_ALIASES: Dictionary = {
 
 # Streams that loop seamlessly (synth already crossfaded head/tail).
 # Goal 2 integration: only streams with a real start AND stop path stay
-# here. heartbeat_loop is played one-shot by the HUD (low-HP thump);
-# portal_hum_loop and music_drone_loop have no start/stop callers, so
-# they are plain one-shots in SOUND_IDS — keeping them in LOOP_IDS made
-# Sfx refuse one-shot plays of them (the silent-heartbeat bug).
+# here. heartbeat_loop is played one-shot by the HUD (low-HP thump), so
+# it stays OUT — a loop stream in this list makes Sfx refuse one-shot
+# plays of it (the silent-heartbeat bug).
+# Plan-50 items 1-3: portal_hum_loop (portal_emitter pair sync),
+# music_drone_loop (menu context, _update_ambient below) and
+# chopper_rotor_loop (killstreaks chopper poll) now have real start/stop
+# paths, so they join the list.
 const LOOP_IDS: Array[String] = [
 	"ambient_wind_loop",
 	"grapple_zip",
+	"portal_hum_loop",
+	"music_drone_loop",
+	"chopper_rotor_loop",
 ]
 
 const AUDIO_DIR := "res://assets/audio/"
@@ -185,12 +199,15 @@ func _process(delta: float) -> void:
 	_update_ambient()
 
 
-## Start the wind loop if a run is live, stop it in menus. Idempotent.
-## Wind rides the MUSIC bus (play_music), not _loop_players: the loop-player
+## Music-bus beds follow gameplay with no coupling to main.gd (C3).
+## Both ride the MUSIC bus (play_music), not _loop_players: the loop-player
 ## dict is the SFX-loop registry (grapple zip, heartbeat, portal hum) and
-## other checks assert on its size. Nothing else calls play_music today, so
-## wind owns the music bus; if a music track ever arrives, it crossfades
-## with the wind instead of stacking.
+## other checks assert on its size. Exactly one bed owns the bus at a time
+## and play_music crossfades between them, so transitions never stack and
+## never double-start (play_music no-ops on the already-playing id):
+##   - a run is live (a "player"-group node exists): the wind bed.
+##   - menu / attract (no player): the synth drone bed (Plan-50 item 2),
+##     which the wind crossfades over the moment a match starts.
 func _update_ambient() -> void:
 	var tree := get_tree()
 	if tree == null:
@@ -198,8 +215,8 @@ func _update_ambient() -> void:
 	var in_game := tree.get_first_node_in_group("player") != null
 	if in_game and not is_ambient_playing():
 		play_music("ambient_wind_loop", AMBIENT_WIND_DB)
-	elif not in_game and is_ambient_playing():
-		stop_music(0.25)
+	elif not in_game and current_music() != "music_drone_loop":
+		play_music("music_drone_loop", MUSIC_DRONE_DB)
 
 
 ## Public ambient controls (used by the C3 verifier; gameplay uses the auto path).
@@ -341,15 +358,17 @@ func play_3d(id: String, pos: Vector3, vol_db: float = 0.0, pitch: float = 1.0) 
 	p.play()
 
 
-func play_footstep(surface: String, pos: Vector3, vol_db: float = 0.0) -> void:
-	"""Footstep helper. surface: 'concrete' | 'dirt' | 'metal' (default concrete)."""
+func play_footstep(surface: String, pos: Vector3, vol_db: float = 0.0, pitch: float = 1.0) -> void:
+	"""Footstep helper. surface: 'concrete' | 'dirt' | 'metal' (default concrete).
+	pitch is optional (default 1.0 = unchanged) so callers with speed-based
+	pitch scaling (player footsteps) keep it through this helper."""
 	var id := "footstep_concrete"
 	match surface.to_lower():
 		"dirt":
 			id = "footstep_dirt"
 		"metal":
 			id = "footstep_metal"
-	play_3d(id, pos, vol_db)
+	play_3d(id, pos, vol_db, pitch)
 #endregion
 
 

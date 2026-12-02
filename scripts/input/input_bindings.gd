@@ -123,10 +123,13 @@ const CATEGORIES: Dictionary = {
 ## keyboard-only on some builds and menus must work with no mouse.
 ## action -> event-dict that must be present.
 const MENU_NAV: Dictionary = {
-	"ui_up": {"type": "joy_button", "button_index": 11},      # D-pad Up
-	"ui_down": {"type": "joy_button", "button_index": 12},    # D-pad Down
-	"ui_left": {"type": "joy_button", "button_index": 13},     # D-pad Left
-	"ui_right": {"type": "joy_button", "button_index": 14},    # D-pad Right
+	# D-pad AND left stick (2026-12-02): menus must move with either —
+	# Colin navigates with the stick on the Deck and it was dead in menus
+	# because ui_* carried D-pad buttons only.
+	"ui_up": [{"type": "joy_button", "button_index": 11}, {"type": "joy_axis", "axis": 1, "axis_value": -1.0}],
+	"ui_down": [{"type": "joy_button", "button_index": 12}, {"type": "joy_axis", "axis": 1, "axis_value": 1.0}],
+	"ui_left": [{"type": "joy_button", "button_index": 13}, {"type": "joy_axis", "axis": 0, "axis_value": -1.0}],
+	"ui_right": [{"type": "joy_button", "button_index": 14}, {"type": "joy_axis", "axis": 0, "axis_value": 1.0}],
 	"ui_focus_next": {"type": "joy_button", "button_index": 10},  # RB
 	"ui_focus_prev": {"type": "joy_button", "button_index": 9},   # LB
 }
@@ -536,7 +539,12 @@ static func _ensure_menu_nav() -> void:
 	for action in MENU_NAV.keys():
 		if not InputMap.has_action(action):
 			InputMap.add_action(action)
-		_ensure_event(action, MENU_NAV[action] as Dictionary)
+		var spec: Variant = MENU_NAV[action]
+		if spec is Array:
+			for ev_dict in spec:
+				_ensure_event(action, ev_dict as Dictionary)
+		elif spec is Dictionary:
+			_ensure_event(action, spec as Dictionary)
 
 
 static func _apply_deadzone() -> void:

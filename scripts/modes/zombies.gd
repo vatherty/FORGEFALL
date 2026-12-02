@@ -123,6 +123,13 @@ const PERK_POOL: Array[Dictionary] = [
 ]
 const HEALTH_PERK_ID := "bulwark_brew"
 
+## Weapon-scoped perks: the only perks whose live effect sits on a
+## weapon instance, so the only ones a weapon change must re-apply.
+## bulwark_brew is player-scoped (its +HP lives on the player and
+## persists across weapons by itself — re-applying it per swap would
+## stack +150 HP every time); the rest are stored-only for now.
+const WEAPON_PERKS: Array[String] = ["double_drum", "swift_sip", "deadeye"]
+
 ## Perk-machine spots (5): Forgefall building names, all-original.
 const MACHINE_SPOTS: Array[Dictionary] = [
 	{"id": "bank", "name": "Ironhold Bank", "pos": Vector3(-20, 0, -7.2)},
@@ -210,6 +217,7 @@ var _round_board_points := 0
 var _self_revive_t := -1.0
 var _self_revive_player := -1
 var _enemy_track: Dictionary = {}    # instance_id -> {hp, dead}
+var _hooked_wm: Node = null          # WeaponManager whose weapon_changed we follow
 
 var _town: Node3D = null
 var _shared_unit_box: BoxMesh = null
@@ -367,6 +375,7 @@ func start_run(seed: int = -1) -> void:
 	running = true
 	_build_town()
 	apply_traversal_to_player()
+	_hook_weapon_manager()
 	_equip_starter()
 	_announce("ZOMBIES", "BUY DOORS — PERKS — PACK-A-PUNCH — SURVIVE")
 	zombies_started.emit()
@@ -578,10 +587,12 @@ func buy_perk(player_id: int, machine_id: String) -> Dictionary:
 ## Best-effort live application. Health raises max HP + heals; fire
 ## rate / reload / accuracy scale the CURRENT weapon's live vars
 ## (WeaponBase reads rpm + reload_stages + spread per shot, so this
-## takes effect immediately). Other perks are stored (owned_perks)
-#  and their full stat hooks are deferred: re-application on weapon
-#  swap and sprint/third-weapon/reload-shock/drops hooks need the
-#  weapon/player workers' hooks, not a second perk system here.
+## takes effect immediately). Weapon perks are re-applied on every
+## weapon change (see _on_weapon_changed), so they follow the player
+## across slot swaps, wall buys and Mystery Box weapons. The other
+## perks are stored (owned_perks) and their hooks (sprint /
+## third-weapon / reload-shock / drops) are still deferred: they need
+## the weapon/player workers' hooks, not a second perk system here.
 func _apply_perk_effects(player_id: int, perk_id: String) -> void:
 	var player := _find_player()
 	if player == null or not is_instance_valid(player):
@@ -595,21 +606,90 @@ func _apply_perk_effects(player_id: int, perk_id: String) -> void:
 		"double_drum":
 			var w: Variant = _current_weapon(player)
 			if w != null and w.get("rpm") is float:
-				w.set("rpm", float(w.get("rpm")) * 1.33)
+				# REPLACE, never stack: scale the pristine stat (see
+				# _perk_base), so re-application repeats exactly once.
+				w.set("rpm", float(_perk_base(w).get("rpm", w.get("rpm"))) * 1.33)
 		"swift_sip":
 			var w2: Variant = _current_weapon(player)
 			if w2 != null and w2.get("reload_stages") is Array:
-				var stages: Array = (w2.get("reload_stages") as Array).duplicate()
+				var stages: Array = (_perk_base(w2).get("reload_stages", w2.get("reload_stages")) as Array).duplicate()
 				for i in stages.size():
 					stages[i] = float(stages[i]) * 0.667
 				w2.set("reload_stages", stages)
 		"deadeye":
 			var w3: Variant = _current_weapon(player)
 			if w3 != null:
+				var base3 := _perk_base(w3)
 				if w3.get("spread_hip") is float:
-					w3.set("spread_hip", float(w3.get("spread_hip")) * 0.75)
+					w3.set("spread_hip", float(base3.get("spread_hip", w3.get("spread_hip"))) * 0.75)
 				if w3.get("spread_move") is float:
-					w3.set("spread_move", float(w3.get("spread_move")) * 0.75)
+					w3.set("spread_move", float(base3.get("spread_move", w3.get("spread_move"))) * 0.75)
+
+
+## Pristine (pre-perk) values of the perk-scaled stats, captured from
+## the weapon instance itself the first time a perk touches it and
+## kept as metadata on that instance — the capture-then-scale pattern
+## Pack-a-Punch uses for base_damage. Every application scales the
+## captured baseline, so re-applying (weapon change, or re-buying a
+## perk after a down stripped it) REPLACES the modifiers instead of
+## compounding them; a fresh weapon (wall buy / box / set_slot) has
+## no metadata and simply captures its own untouched stats.
+func _perk_base(w: Variant) -> Dictionary:
+	if w.has_meta("zombies_perk_base"):
+		return (w.get_meta("zombies_perk_base") as Dictionary).duplicate(true)
+	var base := {}
+	if w.get("rpm") is float:
+		base["rpm"] = float(w.get("rpm"))
+	if w.get("reload_stages") is Array:
+		base["reload_stages"] = (w.get("reload_stages") as Array).duplicate()
+	if w.get("spread_hip") is float:
+		base["spread_hip"] = float(w.get("spread_hip"))
+	if w.get("spread_move") is float:
+		base["spread_move"] = float(w.get("spread_move"))
+	w.set_meta("zombies_perk_base", base.duplicate(true))
+	return base
+
+
+## Re-apply every owned weapon perk to the CURRENT weapon, through
+## the same _apply_perk_effects path a purchase uses. Player-scoped
+## and stored-only perks are skipped: they never lived on a weapon.
+func _reapply_weapon_perks(player_id: int) -> void:
+	for perk_id in owned_perks(player_id):
+		if WEAPON_PERKS.has(str(perk_id)):
+			_apply_perk_effects(player_id, str(perk_id))
+
+
+## Follow the local player's WeaponManager so weapon perks track
+## weapon changes. Called from start_run and retried from _process
+## until the player (and its manager) exist; re-hooks if the manager
+## node is ever replaced. The local player is player 0 — the same
+## player _apply_perk_effects has always targeted via _find_player.
+func _hook_weapon_manager() -> void:
+	var player := _find_player()
+	if player == null or not is_instance_valid(player):
+		return
+	var wm := player.get_node_or_null("WeaponManager")
+	if wm == null or not wm.has_signal("weapon_changed"):
+		return
+	if _hooked_wm == wm:
+		return
+	if _hooked_wm != null and is_instance_valid(_hooked_wm) \
+			and _hooked_wm.is_connected("weapon_changed", _on_weapon_changed):
+		_hooked_wm.disconnect("weapon_changed", _on_weapon_changed)
+	_hooked_wm = wm
+	if not wm.is_connected("weapon_changed", _on_weapon_changed):
+		wm.connect("weapon_changed", _on_weapon_changed)
+
+
+## WeaponManager.weapon_changed is the choke point every weapon
+## change passes through: slot swaps (switch_to), wall buys and
+## Mystery Box grants (give_weapon -> set_slot on the current slot)
+## and loadout swaps (set_slot). A weapon granted into a non-current
+## slot emits nothing then, but is covered when the player switches
+## to it. Idempotent via _perk_base: each scaled stat ends at
+## baseline x perk multiplier, exactly once, however often this runs.
+func _on_weapon_changed(_display_name: String) -> void:
+	_reapply_weapon_perks(0)
 
 
 func _current_weapon(player: Node) -> Variant:
@@ -1083,6 +1163,8 @@ func activate_interact(player_id: int, kind: String, id: String) -> Dictionary:
 func _process(delta: float) -> void:
 	if not running or not is_inside_tree():
 		return
+	if _hooked_wm == null:
+		_hook_weapon_manager()
 	_poll_enemies()
 	if _self_revive_t > 0.0:
 		_self_revive_t -= delta

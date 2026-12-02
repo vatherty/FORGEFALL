@@ -412,11 +412,13 @@ func _test_menu_layout() -> void:
 			for g in ch.get_children():
 				if g is Label and (g as Label).text.begins_with("Same installed"):
 					hint_ok = (g as Label).size.x >= 40.0
-		if ch is ScrollContainer and ch.name == "ModsListScroll":
+		# 2026-12-02 one-screen ruling: the list lives in a UiScale.page()
+		# (MarginContainer named ModsListScroll), not a ScrollContainer.
+		if ch is Control and ch.name == "ModsListScroll" and not (ch is ScrollContainer):
 			list_h_ok = ch.size.y > 100.0
 	_check("layout", hint_ok, "layout: Mods-tab hint label renders horizontal (>= 40px wide, not 1-char-per-line)")
 	_check("layout", row_h_ok, "layout: Mods-tab button row is < 100px tall (was 1617px)")
-	_check("layout", list_h_ok, "layout: mod list ScrollContainer gets real height (> 100px, was 0px)")
+	_check("layout", list_h_ok, "layout: mod list page gets real height (> 100px, was 0px)")
 	var bad: Array[String] = []
 	_scan_narrow(_menu, bad)
 	if bad.is_empty():

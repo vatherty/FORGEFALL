@@ -46,6 +46,11 @@
 extends Node
 
 signal xp_changed(total_xp: int, level: int)
+## Plan-50 item 21 (display only): emitted once per XP-paying event from
+## report_event, with the exact amount _xp_for_event computed — the HUD's
+## floating XP feed consumes this. No XP values change; add_xp direct
+## callers (debug/test) do not emit it.
+signal xp_awarded(amount: int, event_type: String, data: Dictionary)
 signal level_up(new_level: int, new_unlocks: Array)
 signal unlock_earned(unlock_id: String)
 signal equipped_changed(kind: String, id: String)
@@ -173,6 +178,8 @@ func report_event(type: String, data: Dictionary) -> void:
 	var awarded: int = _xp_for_event(type, d)
 	d["xp_awarded"] = awarded
 	_forward_to_stats(type, d)
+	if awarded > 0:
+		xp_awarded.emit(awarded, type, d)
 	if type == "puzzle_complete":
 		var room_id: String = str(d.get("room_id", ""))
 		if awarded > 0 and room_id != "" and not _completed_puzzles.has(room_id):

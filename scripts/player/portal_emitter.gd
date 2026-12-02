@@ -83,6 +83,7 @@ var _aim_state := {
 }
 var _aim_coarse := ""
 var _aim_prev_pair := false
+var _hum_on := false  # portal_hum_loop currently started by this emitter
 
 
 func setup(player: CharacterBody3D, camera: Camera3D,
@@ -467,9 +468,32 @@ func _standoff_for(body: Node3D, exit_n: Vector3, new_basis: Basis) -> float:
 #endregion
 
 
+## Portal hum (Plan-50 item 1): the hum loop runs while a portal PAIR is
+## live and stops the moment the pair closes (clear_portals, scene exit).
+## Polled against is_pair_active() so every lifecycle path — second disc
+## placed, puzzle reset, emitter freed — is covered by this one sync.
+func _sync_portal_hum() -> void:
+	var pair := is_pair_active()
+	if pair and not _hum_on:
+		_hum_on = true
+		Sfx.start_loop_2d("portal_hum_loop")
+	elif not pair and _hum_on:
+		_hum_on = false
+		Sfx.stop_loop_2d("portal_hum_loop")
+
+
+func _exit_tree() -> void:
+	# The loop player lives under the Sfx autoload and would outlive the
+	# run if the emitter left the tree with a pair still live.
+	if _hum_on:
+		_hum_on = false
+		Sfx.stop_loop_2d("portal_hum_loop")
+
+
 func _process(delta: float) -> void:
 	# Aim feedback runs every frame (cheap: at most two raycasts).
 	_update_aim_feedback()
+	_sync_portal_hum()
 	if _beam_t <= 0.0:
 		return
 	_beam_t -= delta

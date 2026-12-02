@@ -30,7 +30,7 @@ var _mode_status_label: Label
 var _td_setup: Control = null
 var _td_setup_back: Button = null
 # Menu-stack layout refs (see _layout_stack).
-var _scroll: ScrollContainer
+var _scroll: MarginContainer  # one-screen page (was ScrollContainer, 2026-12-02)
 var _stack: VBoxContainer
 var _title_label: Label
 var _menu_buttons: Array[Button] = []
@@ -142,10 +142,8 @@ func _build() -> void:
 	shade.color = Color(0.02, 0.03, 0.04, 0.25)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
-	_scroll = ScrollContainer.new()
-	_scroll.name = "MenuScroll"
+	_scroll = UiScale.page("MenuScroll")
 	_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
 	var margin := MarginContainer.new()
 	margin.name = "MainMargin"
@@ -212,6 +210,7 @@ func _build() -> void:
 	_build_mode_overlay()
 	_build_deploy()
 	_layout_stack()
+	UiScale.prepare_menu(self)
 
 
 func _label(text: String, px: int = 20, color: Color = StencilStyle.TEXT) -> Label:
@@ -306,9 +305,7 @@ func _build_options() -> void:
 	_options_panel.visible = false
 	add_child(_options_panel)
 	StencilStyle.cinematic_background(_options_panel, "armory")
-	var opt_scroll := ScrollContainer.new()
-	opt_scroll.name = "OptionsScroll"
-	opt_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var opt_scroll := UiScale.page("OptionsScroll")
 	_options_panel.add_child(opt_scroll)
 	var vb := VBoxContainer.new()
 	vb.name = "OptionsStack"
@@ -564,9 +561,7 @@ func _on_td_setup_confirmed(_tool: String) -> void:
 
 func _build_mode_overlay() -> void:
 	_mode_overlay = _screen("ModeSelectOverlay", Color("101f2c"))
-	var scroll := ScrollContainer.new()
-	scroll.name = "ModeSelectScroll"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := UiScale.page("ModeSelectScroll")
 	_mode_overlay.add_child(scroll)
 	var root := VBoxContainer.new()
 	root.name = "ModeSelectRoot"
@@ -623,6 +618,7 @@ func _open_mode_select(scope: String) -> void:
 	_rebuild_mode_rows()
 	_scroll.visible = false
 	_mode_overlay.visible = true
+	UiScale.prepare_menu(_mode_overlay)
 	var selected := _mode_overlay_rows.find_child("ModeStart_" + _selected_mode, true, false) as Button
 	if selected != null:
 		selected.grab_focus()
@@ -928,8 +924,7 @@ func _click() -> void:
 
 func _build_deploy() -> void:
 	_deploy_panel = _screen("DeployPanel", Color.TRANSPARENT)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := UiScale.page()
 	_deploy_panel.add_child(scroll)
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1054,6 +1049,7 @@ func _on_mode_start_pressed(mode_id: String) -> void:
 	_selected_mode = mode_id
 	_mode_overlay.visible = false
 	_deploy_panel.visible = true
+	UiScale.prepare_menu(_deploy_panel)
 	_refresh_deploy()
 	_layout_stack()
 	InputBindings.grab_first_focus(_deploy_panel)

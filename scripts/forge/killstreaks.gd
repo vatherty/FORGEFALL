@@ -54,6 +54,8 @@ signal uav_ended
 
 var _uav_active := false
 var _uav_remaining := 0.0
+var _rotor_on := false  # chopper_rotor_loop currently started by this node
+var _rotor_poll := 0.0
 
 
 func _ready() -> void:
@@ -67,6 +69,26 @@ func _process(delta: float) -> void:
 			_uav_active = false
 			_uav_remaining = 0.0
 			uav_ended.emit()
+	_sync_rotor_loop(delta)
+
+
+## Rotor bed (Plan-50 item 3): the chopper_rotor_loop runs while any
+## chopper is on station and stops when the last one leaves. Polled on
+## the "chopper" group (throttled) so expiry, teardown and multi-chopper
+## cases all resolve through this one sync; start_loop_2d is idempotent,
+## so the poll can never stack a second player.
+func _sync_rotor_loop(delta: float) -> void:
+	_rotor_poll -= delta
+	if _rotor_poll > 0.0:
+		return
+	_rotor_poll = 0.25
+	var any_chopper := not get_tree().get_nodes_in_group("chopper").is_empty()
+	if any_chopper and not _rotor_on:
+		_rotor_on = true
+		Sfx.start_loop_2d("chopper_rotor_loop")
+	elif not any_chopper and _rotor_on:
+		_rotor_on = false
+		Sfx.stop_loop_2d("chopper_rotor_loop")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -272,6 +294,10 @@ func _trigger_chopper(player: Node3D) -> String:
 	root.add_child(c)
 	c.global_position = player.global_position + Vector3(CHOPPER_ORBIT_RADIUS_M, CHOPPER_HEIGHT_M, 0)
 	_announce("CHOPPER INBOUND", "Air support on station — %ds." % int(CHOPPER_DURATION_SEC))
+	# Plan-50 item 3: call-in sting (UAV has uav_online, airstrike has
+	# wave_horn — the chopper was the silent one). The rotor bed itself is
+	# driven by _sync_rotor_loop while the chopper is on station.
+	Sfx.play_2d("chopper_sting")
 	return "Attack chopper on station."
 
 
