@@ -32,9 +32,9 @@ jobs:
           godot --version
 
       - name: Compile every script
-        run: ./tools/verify.sh .
+        run: bash tools/verify.sh .
 
       - name: Run every headless verification suite
-        run: ./tools/verify_all.sh .
+        run: bash tools/verify_all.sh .
         env:
           VERIFY_TIMEOUT_SEC: "180"
