@@ -3,8 +3,10 @@
 #
 # Shared base class for all voxel militia enemies. Subclasses (Grunt, Rusher,
 # Marksman, Brute) implement `_configure()` (stats) and `_ai_physics(delta)`
-# (state machine). This base handles: health/take_damage (headshot x2 applied
-# HERE), hit flash, flinch + knockback, death (voxel debris + collapse + pool
+# (state machine). This base handles: health/take_damage (headshot DAMAGE is
+# owned by the WEAPON — WeaponBase.headshot_mult; is_headshot here only drives
+# flinch / knockback / score / FX), hit flash, flinch + knockback, death
+# (voxel debris + collapse + pool
 # recycle), perception (cached LOS raycast), nav-or-steer locomotion,
 # separation, hitscan firing with pooled tracers.
 #
@@ -25,14 +27,17 @@
 # Spawn / damage / D&D interfaces are UNCHANGED.
 #
 # Collision-layer contract (coordinate with worker 1 project.godot):
-#   layer 1 = world geometry, layer 2 = enemies, layer 3 = player.
+#   layer 1 = world geometry, layer 2 = enemies, layer 3 = player,
+#   layer 4 = ENEMY HEAD HITBOXES (HEAD_LAYER below, value 8).
 # Enemies collide physically ONLY with the world (mask 1). Enemy-enemy
 # separation is manual, enemy-player contact never blocks (damage is hitscan).
+# The body capsule stays on ENEMY_LAYER (4) and is NEVER on HEAD_LAYER.
 #
 # Headshots: the head Area3D (+ its CollisionShape3D) lives in group
-# "enemy_head". The WEAPON worker must raycast with collide_with_areas=true
-# and treat a hit whose collider is_in_group("enemy_head") as a headshot,
-# then call take_damage(amount, hit_pos, true). Body hits: collider is the
+# "enemy_head" and sits on HEAD_LAYER so a hitscan ray can see it. The
+# WEAPON worker must raycast with collide_with_areas=true and treat a hit
+# whose collider is_in_group("enemy_head") as a headshot, then call
+# take_damage(amount, hit_pos, true). Body hits: collider is the
 # CharacterBody3D itself (group "enemy") -> take_damage(amount, pos, false).
 #
 # Navigation: each enemy owns a NavigationAgent3D. If the map provides a baked
@@ -44,7 +49,7 @@ class_name EnemyBase
 extends CharacterBody3D
 
 #region TUNABLES
-const HEADSHOT_MULT := 2.0        # damage multiplier applied here when is_headshot
+const HEADSHOT_MULT := 2.0        # LEGACY reference value: headshot DAMAGE is owned by the weapon (WeaponBase.headshot_mult), NOT applied here
 const FLINCH_TIME := 0.25        # seconds of stagger on non-lethal hit (legacy default; scaling below wins)
 const FLINCH_KNOCKBACK := 3.5    # impulse applied away from the hit (legacy default; scaling below wins)
 # Goal 1 FEEL — damage-scaled hit reactions. Light hits = brief twitch,
@@ -110,12 +115,14 @@ const NAV_RETARGET_INTERVAL := 0.35  # seconds between path retargets
 const PERCEPTION_INTERVAL := 0.2     # LOS raycast cadence (staggered)
 const FLASH_TIME := 0.09      # legacy default; live flash is flash_time_for() (Goal 1 scaling)
 const SPAWN_TELEGRAPH_TIME := 0.5  # visible glow + sound before the enemy can act
+const GUN_BURST_INTERVAL := 0.13   # seconds between rounds of a gun_trigger burst
 const BRUTE_STEP_DISTANCE := 3.0  # metres of brute travel per heavy footstep
 const STEP_AUDIBLE_RANGE := 25.0  # Plan-50 item 13: humanoid steps play only within this range of the player
 const TELEGRAPH_GLOW_SIZE := Vector3(1.1, 2.6, 1.1)
 const DEATH_TIP_TIME := 0.3      # tip-over duration before sinking
 const DEATH_SINK_TIME := 0.55
 const ENEMY_LAYER := 4           # collision_layer value 4 (layer 3): player=2, world=1
+const HEAD_LAYER := 8            # collision_layer value 8 (layer 4): head hitbox areas ONLY (never the body)
 const WORLD_MASK := 1            # collide physically with world only
 const LOS_MASK := 3              # world (1) + player (2) for sight/fire rays
 #endregion
@@ -198,6 +205,12 @@ var _nav_retarget := 0.0
 var _death_t := 0.0
 var _separation := Vector3.ZERO
 var _flash_mat: StandardMaterial3D
+# Pre-flash material_override per mesh, captured when the flash is
+# applied and restored when it ends. Many rig meshes carry their look
+# IN material_override (VoxelBuilder cube colours, the telegraph lamp);
+# overwriting without saving left them material-less (default white,
+# texture gone) once the flash cleared.
+var _flash_saved: Dictionary = {}
 var _meshes: Array[MeshInstance3D] = []
 var _spawn_pop_t := 0.0
 var _death_tween: Tween = null
@@ -389,7 +402,17 @@ func _build_body() -> void:
 	nav_agent = NavigationAgent3D.new()
 	nav_agent.name = "NavAgent"
 	nav_agent.max_speed = base_speed
-	nav_agent.path_desired_distance = 0.6
+	# path_desired_distance MUST exceed the vertical gap between the
+	# enemy's feet and the baked navmesh surface: MapBuilderBase's
+	# recast bake lifts the mesh ~0.5 m above the declared nav-box top
+	# (which itself sits ~0.25 m above the physical ground), so path
+	# points float ~0.75 m overhead. At 0.6 the agent could never
+	# satisfy the reach test for its first path point,
+	# get_next_path_position() returned the agent's own position
+	# forever, nav_direction_to() read that as "no direction", and
+	# every nav-steered enemy stalled where it spawned (the Zombies
+	# freeze). 1.0 (the engine default) clears the gap on every map.
+	nav_agent.path_desired_distance = 1.0
 	nav_agent.target_desired_distance = 0.8
 	nav_agent.navigation_layers = 1
 	add_child(nav_agent)
@@ -455,6 +478,11 @@ func activate(spawn_pos: Vector3, wave: int, mods: Dictionary) -> void:
 	_kb_hits = 0.0
 	last_hit_damage = 0.0
 	last_hit_flinch = 0.0
+	# A (re)spawned body starts un-flashed: restore any override a
+	# previous life's flash left behind before zeroing the timer, so
+	# the decay block (which only runs while _flash > 0) is not the
+	# only thing that can ever clear it.
+	_restore_flash_overrides()
 	_flash = 0.0
 	_death_t = 0.0
 	_brute_step_accum = 0.0
@@ -473,6 +501,10 @@ func activate(spawn_pos: Vector3, wave: int, mods: Dictionary) -> void:
 	_separation = Vector3.ZERO
 	collision_layer = ENEMY_LAYER
 	collision_mask = WORLD_MASK
+	# Head hitbox bit comes back with the body on (re)spawn.
+	var head_hb := rig.get("head_hitbox") as Area3D
+	if head_hb != null and is_instance_valid(head_hb):
+		head_hb.collision_layer = HEAD_LAYER
 	global_position = spawn_pos
 	rotation = Vector3(0, randf() * TAU, 0)
 	soldier.rotation = Vector3.ZERO
@@ -521,12 +553,11 @@ func _recycle() -> void:
 	ModStatusEffects.clear_status_effect(self, "all")
 	# Same audit: the hit flash is only cleared by the alive-physics
 	# decay, which the dead branch never reaches — every killing blow
-	# left _flash_mat on all meshes for the body's next life. Clear
-	# exactly the flash override here; other overrides (voxel cube
-	# colours on GLB-less bodies) are build state, not flash.
-	for m in _meshes:
-		if m.material_override == _flash_mat:
-			m.material_override = null
+	# left _flash_mat on all meshes for the body's next life. Restore
+	# the flash overrides here (each mesh gets its pre-flash override
+	# back; other overrides — voxel cube colours on GLB-less bodies —
+	# are build state, not flash, and are never touched).
+	_restore_flash_overrides()
 	_telegraph_t = 0.0
 	attack_telegraph_t = 0.0
 	attack_telegraph_total = 0.0
@@ -574,11 +605,25 @@ static func flash_time_for(effective_damage: float) -> float:
 	return clampf(FLASH_BASE + effective_damage * FLASH_PER_DAMAGE, FLASH_BASE, FLASH_MAX)
 
 
+## Ends the hit flash NOW: every mesh still wearing _flash_mat gets its
+## pre-flash override back (null for GLB meshes, their cube colour / the
+## lamp material for override-carried meshes). Used by the alive-physics
+## decay, _recycle(), and activate() so no exit path can strand the
+## white flash material — or strip build-state overrides — on a body.
+func _restore_flash_overrides() -> void:
+	for m in _meshes:
+		if m.material_override == _flash_mat:
+			m.material_override = _flash_saved.get(m, null)
+	_flash_saved.clear()
+
+
 func take_damage(amount: float, hit_position: Vector3, is_headshot: bool, attacker: Node = null) -> void:
 	if dead or not active:
 		return
-	var mult := HEADSHOT_MULT if is_headshot else 1.0
-	mult *= float(director_mods.get("taken_mult", 1.0))
+	# Headshot DAMAGE is the weapon's job (WeaponBase.headshot_mult is
+	# per-weapon, so the weapon pre-multiplies before calling here).
+	# is_headshot still drives flinch, knockback, score and FX below.
+	var mult := float(director_mods.get("taken_mult", 1.0))
 	var effective := amount * mult
 	# v0.5.9 take_damage INTERCEPTION (ONE hook point, no refactor):
 	#   1. take_damage hooks on this enemy run first (they may apply
@@ -622,7 +667,12 @@ func take_damage(amount: float, hit_position: Vector3, is_headshot: bool, attack
 	last_hit_flinch = 0.0
 	_flash = flash_time_for(effective)
 	for m in _meshes:
-		m.material_override = _flash_mat
+		# Save the pre-flash override ONCE: a re-entrant hit (rapid fire
+		# refreshing the flash) must not overwrite the saved original
+		# with _flash_mat itself, or the restore would strand the white.
+		if m.material_override != _flash_mat:
+			_flash_saved[m] = m.material_override
+			m.material_override = _flash_mat
 	if hp <= 0.0:
 		# Thorns still reflects the killing blow's damage (it WAS
 		# taken — hp went to/below 0), so reflect before dying.
@@ -749,6 +799,11 @@ func die() -> void:
 	dead = true
 	collision_layer = 0
 	collision_mask = 0
+	# The head hitbox rides its own layer now: a corpse must not eat
+	# bullets or block shots at live enemies, so drop it off the ray layer.
+	var head_hb := rig.get("head_hitbox") as Area3D
+	if head_hb != null and is_instance_valid(head_hb):
+		head_hb.collision_layer = 0
 	aiming = false
 	wish_dir = Vector3.ZERO
 	if ClassDB.class_exists("DebrisPool"):
@@ -1004,9 +1059,16 @@ func gun_update(delta: float, dmg: float, spread_deg: float, sound_id: String, t
 	if gun_burst_left <= 0:
 		return
 	gun_burst_t -= delta
-	if gun_burst_t <= 0.0:
-		gun_burst_t = 0.13
+	# Item 10: CONSUME the accumulated time (gun_burst_t += interval) instead
+	# of resetting it, so the burst's DPS no longer varies with FPS. The
+	# while-loop is bounded by the rounds actually owed, so a long hitch can
+	# never fire an unbounded catch-up burst.
+	var shots := 0
+	var owed := gun_burst_left
+	while gun_burst_t <= 0.0 and gun_burst_left > 0 and shots < owed:
+		gun_burst_t += GUN_BURST_INTERVAL
 		gun_burst_left -= 1
+		shots += 1
 		fire_hitscan(dmg, spread_deg, sound_id, tracer_color)
 
 
@@ -1086,8 +1148,7 @@ func _physics_process(delta: float) -> void:
 	if _flash > 0.0:
 		_flash -= delta
 		if _flash <= 0.0:
-			for m in _meshes:
-				m.material_override = null
+			_restore_flash_overrides()
 	_percep_t -= delta
 	if _percep_t <= 0.0:
 		_percep_t = PERCEPTION_INTERVAL + randf() * 0.05

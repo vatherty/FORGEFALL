@@ -4,7 +4,7 @@ Voxel-styled tactical FPS for Android, Linux, Windows, and Web, built in **Godot
 
 License: **MIT** (see [`LICENSE`](LICENSE)) — Colin's default; use it, fork it, mod it. The map editor, **FORGEFALL Studio**, lives in [`studio/`](studio/) and can also be driven by external AI agents (Claude, Codex, and friends) over MCP — see [`tools/STUDIO_MCP.md`](tools/STUDIO_MCP.md).
 
-**Version note:** the current release is **v0.6.9** with **version code 48**. The display name (0.6.9) and the updater's version code (48) are different numbers on purpose: the in-game updater compares the code, so the code never goes backwards. Do not "reset" the code to match the display name — that would brick updates for existing installs.
+**Version note:** the current release is **v0.6.10** with **version code 49**. The display name and the updater's version code are different numbers on purpose: the in-game updater compares the code, so the code never goes backwards. Do not "reset" the code to match the display name — that would brick updates for existing installs. Keep `export_presets.cfg` (`version/code`, `version/name`) and `Tuning.FALLBACK_VERSION_CODE` in sync when you ship.
 
 ---
 
@@ -15,9 +15,9 @@ Prebuilt builds live on the updates site: **https://vatherty.github.io/Forgefall
 | Platform | File | Install |
 |----------|------|---------|
 | Web | — | Play in the browser, no install: **https://vatherty.github.io/Forgefall-updates/play/** |
-| Android | `forgefall-v0.6.9-debug.apk` | Download on the phone, open it, allow install from that source once, confirm the single native system "Install update?" dialog. |
-| Windows | `forgefall-v0.6.9-windows.zip` | Unzip anywhere, run `forgefall.exe` (`forgefall.console.exe` shows a console for logs). |
-| Linux | `forgefall-v0.6.9-linux.zip` | Unzip, run `./forgefall.sh` (or `chmod +x forgefall` and run the binary). |
+| Android | `forgefall-v0.6.10-debug.apk` | Download on the phone, open it, allow install from that source once, confirm the single native system "Install update?" dialog. |
+| Windows | `forgefall-v0.6.10-windows.zip` | Unzip anywhere, run `forgefall.exe` (`forgefall.console.exe` shows a console for logs). |
+| Linux | `forgefall-v0.6.10-linux.zip` | Unzip, run `./forgefall.sh` (or `chmod +x forgefall` and run the binary). |
 
 After the first install, the game checks for updates on launch and offers Download → Install from inside the game (Android: one native system dialog; PC: a helper script swaps the files and relaunches). No account, no launcher.
 
@@ -75,18 +75,19 @@ The **Chat** tab sits next to Create, and it is the **same session** as the one 
 
 ### Safety model
 
-- Generated code goes through a **strict validator** (schema + forbidden-API scan: no file/network/eval/process access, no dynamic code loading) and **human approval** before Install. A mod that errors at load or run disables itself visibly — it never crashes the game.
+- Generated code goes through a **validator** (schema check + a forbidden-API substring scan covering file/network/process/engine-singleton/scene-tree access and dynamic code loading) and **human approval** before Install. Be clear about what that is: a guardrail against mistakes and lazy malice, **not a sandbox** — a script mod runs with game trust, so only install mods you trust. A mod that errors at load or run disables itself visibly — it never crashes the game.
 - **No silent fallback.** If the LLM call fails, or no key is configured, you get a visible error — never a quietly substituted template mod. (The Forge console's offline keyword parser is the one explicit exception, and it is labeled as offline.)
 - **Your key stays on your device.** Enter it in-game (Forge → key entry); it is stored only in the device's `user://forge_config.json` and is never in this repo, never in a screenshot-safe place, never transmitted anywhere except the DeepSeek API call itself.
+- **Updates are integrity-checked before they run.** Both updaters require an https URL on an allowlisted host and a SHA-256 digest in the manifest for the current platform (`windows_sha256` / `linux_sha256` for PC, `apk_sha256` for Android); the downloaded archive is hashed and a mismatch is deleted before anything is extracted or executed. A manifest without a digest is refused. Residual risk is stated in `scripts/core/update_integrity.gd`: a fully compromised update site can change the digest too — that would need an offline signing key, which this project does not have.
 
-## What's new in v0.6.9
+## What's new in v0.6.10
 
 - **Per-weapon sights.** Every weapon has its own sight picture and ADS zoom (iron 1.1×, reflex 1.15×, ACOG 3×, scope 5×). The ACOG and the AR7/SMG9 red dots are true see-through optics with a picture-in-picture lens rendered inside the glass.
 - **Real skies.** All seven maps wear real CC0 skyboxes (Poly Haven) with matched lighting — mesas on Dustline, an industrial sunset over Cinder City.
 - **Out-of-bounds rules.** Leaving a map's bounds starts a 10-second return countdown over a 900 m ground apron; the kill floor gives no enemy credit.
 - **Humanised bots, four tiers.** Bots aim with tracking error and reaction times instead of lasers. Pick Rookie / Regular / Hardened / Elite with the BOT LEVEL selector in the Deploy panel.
 - **Graphics tiers.** Settings → DISPLAY → GRAPHICS: Low is the classic look; High adds long-range shadows, per-map color grading, glow, ground decals, and MSAA 4×.
-- **FORGEFALL Studio + MCP.** The Studio map editor can expose a localhost MCP server (off by default), so an AI agent you already use can read your map and apply edits as single undoable commands.
+- **FORGEFALL Studio + MCP.** The Studio map editor can expose a localhost MCP server (off by default), so an AI agent you already use can read your map and apply edits as single undoable commands. Turning it on prints a per-session bearer token to the Output panel; every request must present it (`Authorization: Bearer <token>`, or `?token=` in the URL). Cross-origin browser requests are rejected.
 
 ## Build / run from source
 
@@ -104,18 +105,35 @@ The **Chat** tab sits next to Create, and it is the **same session** as the one 
 
 - **Linux / Windows:** Project → Export… → select the **Linux Desktop** or **Windows Desktop** preset. Export paths point at `*_staging/` dirs (gitignored build scratch).
 - **Android:** full chain (JDK 17, Android SDK Platform 35, Build-Tools 35.0.1, CMake 3.10.2.4988404, NDK r28b, export templates, keystore) is documented in [`docs/android_export.md`](docs/android_export.md). Notes for this repo:
-  - `export_presets.cfg` ships with **blanked keystore password fields**. Fill them locally at export time, or use the `GODOT_ANDROID_KEYSTORE_*` env vars / `.godot/export_credentials.cfg` — never commit a keystore or password. No keystore is in this repo.
+  - `export_presets.cfg` ships with **blanked release keystore fields**; the debug entry is the standard public Android debug key (`android`/`androiddebugkey`), which is not a secret. Fill the release fields locally at export time, or use the `GODOT_ANDROID_KEYSTORE_*` env vars / `.godot/export_credentials.cfg` — never commit a real keystore or password. No keystore is in this repo.
   - The Android preset's `custom_template/debug` path is machine-specific (the apktool custom-template flow); leave it empty for a stock-template export.
   - The `android/` Godot build template is **not** in this repo — regenerate it in the editor (Project → Install Android Build Template) if you need it.
   - `addons/ForgeUpdater` (in-game APK install) and `addons/ForgeSpeech` (voice forge) ship as **prebuilt `.aar` plugin binaries** in their `bin/` folders — no Java/Kotlin source for them exists in this repo. They are build inputs the Android export needs, which is why they are committed. Everything else is GDScript source.
 
 ### Tests
 
-`tools/` holds headless verification suites (`verify_*.gd`, run via `verify.sh` or Godot headless). One suite, `tools/verify_updater_pc.gd`, reads `updates/version_pc.json` — that file is generated by the publish flow (see below), so that suite's manifest section expects a published build to exist.
+`tools/` holds headless verification suites (`verify_*.gd`). Two commands matter:
+
+```bash
+./tools/verify.sh .            # import + compile EVERY script; exits 1 on a compile failure
+./tools/verify_all.sh .        # run every verify_*.gd suite; exits 1 on any failure
+./tools/verify.sh . --suites   # both
+```
+
+`verify.sh` exits **2** when no Godot binary is on PATH (set `GODOT=/path/to/godot`), **1** when a script fails to compile, and **0** only when the whole tree compiled. `verify_all.sh` fails a suite that crashes before printing a verdict, not just one that reports failures. `.github/workflows/verify.yml` runs both gates on every push and pull request.
+
+One suite, `tools/verify_updater_pc.gd`, also checks `updates/version_pc.json` when that publish-flow artefact is present; in a clean checkout it prints `SKIP` instead of failing.
 
 ### Publishing a release (maintainers)
 
-Bump `version/code` + `version/name` in `export_presets.cfg`, sync `Tuning.FALLBACK_VERSION_CODE` in `scripts/core/tuning.gd`, export all three builds, upload them plus `version.json` / `version_pc.json` / `index.html` to the updates repo behind https://vatherty.github.io/Forgefall-updates/ (builds FIRST, manifests LAST). The legacy Netlify deploy script in `tools/netlify_digest_deploy.py` is kept for reference only — current hosting is GitHub Pages (the largest downloads are served from the GitHub Release for the version).
+Bump `version/code` + `version/name` in `export_presets.cfg`, sync `Tuning.FALLBACK_VERSION_CODE` in `scripts/core/tuning.gd`, export all three builds, then generate the manifests (which hash the artefacts for you):
+
+```bash
+./tools/make_version_manifest.py --version-code 50 --version-name 0.7.0 \\
+    --changelog "..." --apk builds/<apk> --linux builds/<linux.zip> --windows builds/<windows.zip>
+```
+
+Upload them plus `version.json` / `version_pc.json` / `index.html` to the updates repo behind https://vatherty.github.io/Forgefall-updates/ (builds FIRST, manifests LAST). The manifests **must** carry `apk_sha256`, `windows_sha256` and `linux_sha256` — the updaters refuse a manifest that does not. The legacy Netlify deploy script in `tools/netlify_digest_deploy.py` is kept for reference only — current hosting is GitHub Pages (the largest downloads are served from the GitHub Release for the version).
 
 ## Repo layout
 
@@ -124,7 +142,8 @@ Bump `version/code` + `version/name` in `export_presets.cfg`, sync `Tuning.FALLB
 | `project.godot` | Engine config, autoloads, input map |
 | `scripts/` | All game code (player, enemies, weapons, Forge, net, UI, progression, portals, mods) |
 | `scenes/` | Main scene + UI scenes |
-| `tools/` | Audio generators (`gen_audio*.py`) + headless verify suites |
+| `tools/` | Audio generators (`gen_audio*.py`), the verification runner (`verify.sh`, `verify_all.sh`, `verify_*.gd`), and the release manifest generator (`make_version_manifest.py`) |
+| `.github/` | CI: `workflows/verify.yml` compiles every script and runs every headless suite on push/PR |
 | `assets/` | Sound effects / music (`.wav`, generated by `tools/gen_audio*.py`) |
 | `addons/` | ForgeUpdater + ForgeSpeech Godot plugins (GDScript + prebuilt `.aar`s) |
 | `docs/` | Android export chain and feature notes |

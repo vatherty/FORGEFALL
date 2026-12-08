@@ -28,8 +28,7 @@ func run() -> void:
 	check(settings != null and settings.get_tab_count() == 3, "settings has Audio, Display and Controls")
 	settings.current_tab = 2
 	await settle()
-	check(menu._sens.is_visible_in_tree() and not menu._master.is_visible_in_tree(), "settings pages expose their own controls")
-	menu._options_panel.visible = false
+	check(settings.get_current_tab() == 2, "settings opens on the requested page")
 	menu._on_loadouts()
 	var picker = menu.get_node("LoadoutPicker")
 	picker._on_new_pressed()

@@ -79,9 +79,17 @@ signal score_changed(team_scores: Array[int])
 
 const SUPPORTED_MODES := ["tdm"]
 const DEFAULT_SCORE_LIMIT := 25
+## Per-attacker damage budget, 1-second rolling window. Sits above any
+## legitimate burst (sniper ~120, LMG ~220/s, three shotgun blasts ~290) and
+## far below what a request-spamming client could otherwise do. Applies to
+## this standalone NetMatch damage path only; NetManager enforces its own
+## (host-derived damage + weapon-RPM token bucket).
+const MAX_DAMAGE_PER_SECOND := 400.0
 const PLAYER_MAX_HP := 100.0  # mirrors player.gd MAX_HP
 const RESPAWN_DELAY := 3.0
 const SNAPSHOT_INTERVAL := 0.1  # puppet transform broadcast rate (10 Hz)
+## Puppet state arrives at 10 Hz; allow 3x for jitter, drop the rest.
+const MAX_PUPPET_STATE_PER_SEC := 30
 const HP_SYNC_INTERVAL := 1.0   # host full-HP re-sync (corrects regen drift)
 const UNKNOWN_WEAPON_DAMAGE_CAP := 150.0
 const TEAM_NAMES := ["ALPHA", "BRAVO"]
@@ -267,6 +275,8 @@ var _result: Dictionary = {}
 ## peer_id -> {name, team, hp, alive, kills, deaths, puppet: Node}
 var _players: Dictionary = {}
 var _team_scores: Array[int] = [0, 0]
+## attacker id -> [{t: float, amount: float}] inside a 1 s window.
+var _damage_window: Dictionary = {}
 ## Bot-fill kills (MP TDM, MPModes): kills by filler bots, kept
 ## SEPARATE from the NetManager scoreboard mirror so a later NM score
 ## broadcast (which recomputes team scores from the player board)
@@ -280,6 +290,10 @@ var _local_respawn_t := 0.0  # delegated mode: delay before WE request_respawn()
 var _local_shim: Node = null  # delegated mode: our NetworkPlayer state shim
 var _nm_signals_connected := false
 var _scoreboard: NetScoreboard = null
+# Per-peer puppet-state timestamps (~30/s cap; state is 10 Hz).
+var _puppet_state_times: Dictionary = {}
+# Match-end XP/event idempotency: at most one report per match on a peer.
+var _match_end_reported := false
 
 
 func _ready() -> void:
@@ -556,6 +570,8 @@ func start_match(peer_ids: Array, names: Dictionary, mode: String = "tdm",
 	_team_scores = [0, 0]
 	_bot_scores = [0, 0]
 	_respawn_timers.clear()
+	_puppet_state_times.clear()
+	_match_end_reported = false
 	_players.clear()
 	# Balanced teams: sorted ids, each new player joins the smaller team
 	# (tie -> team 0). Deterministic, host balances as players join.
@@ -604,6 +620,120 @@ func _apply_roster_local(roster: Array) -> void:
 				_spawn_local_shim()
 			continue
 		_spawn_puppet(pid, team)
+
+
+## --- late join (item 11) ----------------------------------------------------
+
+## Host: a peer connected after the match started. Give it a host-side team
+## from the authoritative roster and spawn its puppet, so its damage/kills
+## resolve instead of being silently accepted with no roster entry.
+func add_late_joiner(peer_id: int, player_name: String) -> bool:
+	if not match_active or not multiplayer.is_server():
+		return false
+	if peer_id <= 0:
+		return false
+	if _players.has(peer_id):
+		return true
+	var counts := [0, 0]
+	for pid in _players.keys():
+		counts[clampi(int(_players[pid].get("team", 0)), 0, 1)] += 1
+	var team := 0 if counts[0] <= counts[1] else 1
+	var pname := player_name.strip_edges()
+	if pname.is_empty():
+		pname = "PLAYER %d" % peer_id
+	_players[peer_id] = {
+		"name": pname, "team": team, "hp": PLAYER_MAX_HP,
+		"alive": true, "kills": 0, "deaths": 0, "puppet": null,
+	}
+	if _scoreboard != null:
+		_scoreboard.register_player(peer_id, pname, team)
+	_spawn_puppet(peer_id, team)
+	return true
+
+
+## Client: NetManager forwarded the host's live match snapshot
+## ({match_active, mode, score_limit, teams, score}). First snapshot starts
+## the match locally (begin-snapshot); later snapshots only add peers this
+## peer does not know yet (late joiners). No match -> ignored.
+func apply_match_state(state: Dictionary) -> void:
+	if not bool(state.get("match_active", false)):
+		return
+	var raw_teams: Variant = state.get("teams", {})
+	if not (raw_teams is Dictionary):
+		return
+	var teams: Dictionary = raw_teams
+	var clean: Dictionary = {}
+	for raw in teams.keys():
+		var pid := _peer_key(raw)
+		if pid <= 0:
+			continue
+		clean[pid] = clampi(_int_val(teams[raw]), 0, 1)
+	if clean.is_empty():
+		return
+	if not match_active:
+		var roster: Array = []
+		for pid in clean.keys():
+			roster.append({
+				"peer_id": int(pid),
+				"name": _name_for_peer(int(pid)),
+				"team": int(clean[pid]),
+			})
+		var cfg := {
+			"mode": str(state.get("mode", "tdm")),
+			"score_limit": maxi(1, _int_val(state.get("score_limit", DEFAULT_SCORE_LIMIT))),
+			"time_limit": 0.0,
+		}
+		_rpc_begin_match(roster, cfg)
+		var raw_score: Variant = state.get("score", [])
+		if raw_score is Array and (raw_score as Array).size() >= 2:
+			_team_scores = [
+				maxi(0, _int_val((raw_score as Array)[0])),
+				maxi(0, _int_val((raw_score as Array)[1])),
+			]
+			score_changed.emit(_team_scores.duplicate())
+		return
+	# Already running: spawn puppets for peers added after our begin.
+	for pid in clean.keys():
+		if _players.has(int(pid)):
+			continue
+		var team := int(clean[pid])
+		var pname := _name_for_peer(int(pid))
+		_players[int(pid)] = {
+			"name": pname, "team": team, "hp": PLAYER_MAX_HP,
+			"alive": true, "kills": 0, "deaths": 0, "puppet": null,
+		}
+		if _scoreboard != null:
+			_scoreboard.register_player(int(pid), pname, team)
+		_spawn_puppet(int(pid), team)
+
+
+static func _peer_key(raw: Variant) -> int:
+	if raw is int:
+		return int(raw)
+	if raw is float and is_finite(float(raw)):
+		return int(raw)
+	if raw is String and (raw as String).is_valid_int():
+		return int(raw)
+	return 0
+
+
+static func _int_val(value: Variant, fallback: int = 0) -> int:
+	if value is int:
+		return int(value)
+	if value is float and is_finite(float(value)):
+		return int(value)
+	if value is bool:
+		return 1 if bool(value) else 0
+	return fallback
+
+
+func _name_for_peer(peer_id: int) -> String:
+	var nm := _nm()
+	if nm != null and nm.has_method("get_player_name"):
+		var pname := str(nm.call("get_player_name", peer_id)).strip_edges()
+		if not pname.is_empty() and pname != "Player":
+			return pname
+	return "PLAYER %d" % peer_id
 
 
 func _spawn_puppet(peer_id: int, team: int) -> void:
@@ -708,22 +838,33 @@ func _finish_match(p_winner_team: int, reason: String) -> void:
 		"rows": _scoreboard.get_rows_sorted() if _scoreboard != null else [],
 	}
 	match_ended.emit(winner_team, _result)
-	# Goal 6 PROGRESSION: match-end XP for this peer (host path;
-	# clients report from _rpc_match_end instead). Only when actually
-	# networked — offline test drives must not award XP.
-	if is_inside_tree() and multiplayer.has_multiplayer_peer():
-		var prog := get_node_or_null("/root/Progression")
-		if prog != null and prog.has_method("report_event"):
-			var my_team := -1
-			var my_id := multiplayer.get_unique_id()
-			if _players.has(my_id):
-				my_team = int(_players[my_id].get("team", -1))
-			prog.call("report_event", "match_end", {
-				"mode": match_mode,
-				"won": winner_team >= 0 and my_team == winner_team,
-				"draw": winner_team < 0,
-				"score": 0})
+	_report_match_end_once(winner_team)
 	_broadcast("_rpc_match_end", [winner_team, _result])
+
+
+## Goal 6 PROGRESSION: match-end XP for this peer. Idempotent per match:
+## both the host path (_finish_match) and the client path (_rpc_match_end)
+## can observe the same end (a client may end locally from a mirrored
+## score before the host broadcast lands), so this runs AT MOST ONCE.
+## Only when actually networked — offline test drives must not award XP.
+func _report_match_end_once(p_winner_team: int) -> void:
+	if _match_end_reported:
+		return
+	if not (is_inside_tree() and multiplayer.has_multiplayer_peer()):
+		return
+	_match_end_reported = true
+	var prog := get_node_or_null("/root/Progression")
+	if prog == null or not prog.has_method("report_event"):
+		return
+	var my_team := -1
+	var my_id := multiplayer.get_unique_id()
+	if _players.has(my_id):
+		my_team = int(_players[my_id].get("team", -1))
+	prog.call("report_event", "match_end", {
+		"mode": match_mode,
+		"won": p_winner_team >= 0 and my_team == p_winner_team,
+		"draw": p_winner_team < 0,
+		"score": 0})
 
 
 ## Leave / tear down the match. Frees puppets, clears state. Does NOT
@@ -749,6 +890,8 @@ func stop_match() -> void:
 	_bot_scores = [0, 0]
 	winner_team = -1
 	_result = {}
+	_puppet_state_times.clear()
+	_match_end_reported = false
 	_local_hp = PLAYER_MAX_HP
 	if _scoreboard != null:
 		_scoreboard.reset()
@@ -821,12 +964,37 @@ func _host_on_hit(sender_id: int, victim_id: int, damage: float,
 		wid = _current_weapon_id(sender_id)
 	var cap := _weapon_damage_cap(wid, headshot)
 	var applied := minf(damage, cap)
+	# Rate-independent ceiling: even a client that ignores every other rule
+	# cannot deal more than MAX_DAMAGE_PER_SECOND through this path.
+	applied = _spend_damage_budget(sender_id, applied)
+	if applied <= 0.0:
+		return
 	var hp := float(victim["hp"]) - applied
 	victim["hp"] = hp
 	if hp <= 0.0:
 		_apply_kill(sender_id, victim_id, wid, headshot)
 	else:
 		_apply_damage(victim_id, hp, sender_id, wid, headshot)
+
+
+## Consume up to `amount` from `attacker_id`'s 1-second damage budget.
+## Returns the damage actually allowed (0.0 when the budget is spent).
+func _spend_damage_budget(attacker_id: int, amount: float) -> float:
+	var now := Time.get_ticks_msec() / 1000.0
+	var window: Array = _damage_window.get(attacker_id, [])
+	var kept: Array = []
+	var spent := 0.0
+	for entry in window:
+		if entry is Dictionary:
+			var d: Dictionary = entry
+			if now - float(d.get("t", 0.0)) < 1.0:
+				kept.append(d)
+				spent += float(d.get("amount", 0.0))
+	var allowed := minf(amount, maxf(0.0, MAX_DAMAGE_PER_SECOND - spent))
+	if allowed > 0.0:
+		kept.append({"t": now, "amount": allowed})
+	_damage_window[attacker_id] = kept
+	return allowed
 
 
 ## Host-side damage application (non-lethal): mirrors + local HP converge
@@ -1132,6 +1300,8 @@ func _rpc_begin_match(roster: Array, config: Dictionary) -> void:
 	_team_scores = [0, 0]
 	_bot_scores = [0, 0]
 	_respawn_timers.clear()
+	_puppet_state_times.clear()
+	_match_end_reported = false
 	_players.clear()
 	for entry in roster:
 		if not (entry is Dictionary):
@@ -1210,32 +1380,48 @@ func _rpc_respawn(peer_id: int, pos: Vector3) -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_match_end(p_winner_team: int, result: Dictionary) -> void:
+	# Idempotent: a client may already have ended locally from a mirrored
+	# score (_on_nm_score -> _finish_match). The second end must not emit
+	# match_ended / award match-end XP twice.
+	if not match_active:
+		return
 	match_active = false
 	winner_team = p_winner_team
 	_result = result
 	if _scoreboard != null and result.has("snapshot"):
 		_scoreboard.apply_snapshot(result["snapshot"])
 	match_ended.emit(p_winner_team, result)
-	# Goal 6 PROGRESSION: match-end XP for this peer (client path;
-	# the host reports from _finish_match instead).
-	if is_inside_tree() and multiplayer.has_multiplayer_peer():
-		var prog := get_node_or_null("/root/Progression")
-		if prog != null and prog.has_method("report_event"):
-			var my_team := -1
-			var my_id := multiplayer.get_unique_id()
-			if _players.has(my_id):
-				my_team = int(_players[my_id].get("team", -1))
-			prog.call("report_event", "match_end", {
-				"mode": match_mode,
-				"won": p_winner_team >= 0 and my_team == p_winner_team,
-				"draw": p_winner_team < 0,
-				"score": 0})
+	_report_match_end_once(p_winner_team)
 
 
 @rpc("any_peer", "call_remote", "unreliable")
 func _rpc_puppet_state(peer_id: int, pos: Vector3, rot_y: float) -> void:
 	# Trust the true sender, not the claimed id.
-	_apply_puppet_state(multiplayer.get_remote_sender_id(), pos, rot_y)
+	var sender := multiplayer.get_remote_sender_id()
+	if sender <= 0:
+		return
+	# Never apply a non-finite transform to a puppet.
+	if not pos.is_finite() or not is_finite(rot_y):
+		return
+	if _puppet_state_rate_limited(sender):
+		return
+	_apply_puppet_state(sender, pos, rot_y)
+
+
+## ~30/s per-peer throttle for puppet snapshots (they are sent at 10 Hz).
+func _puppet_state_rate_limited(peer_id: int) -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	var times: Array = _puppet_state_times.get(peer_id, [])
+	var kept: Array = []
+	for t in times:
+		if now - float(t) < 1.0:
+			kept.append(t)
+	if kept.size() >= MAX_PUPPET_STATE_PER_SEC:
+		_puppet_state_times[peer_id] = kept
+		return true
+	kept.append(now)
+	_puppet_state_times[peer_id] = kept
+	return false
 
 
 ## Apply a puppet transform. The headless verifier drives this directly
@@ -1245,6 +1431,8 @@ func _apply_puppet_state(peer_id: int, pos: Vector3, rot_y: float) -> void:
 		return
 	if peer_id == multiplayer.get_unique_id():
 		return  # never puppet ourselves
+	if not pos.is_finite() or not is_finite(rot_y):
+		return  # defense in depth for direct callers / tests
 	var puppet: Variant = _players[peer_id].get("puppet")
 	if puppet is NetPuppet:
 		var hp := float(_players[peer_id]["hp"])
@@ -1308,6 +1496,14 @@ func get_local_team() -> int:
 	var my_id := multiplayer.get_unique_id()
 	if _players.has(my_id):
 		return int(_players[my_id]["team"])
+	return -1
+
+
+## Duck-typed team getter consumed by MPModes (single source of team
+## assignment while NetMatch owns the match). -1 = peer not in the match.
+func get_team_for(peer_id: int) -> int:
+	if _players.has(peer_id):
+		return int(_players[peer_id].get("team", -1))
 	return -1
 
 

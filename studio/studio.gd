@@ -61,6 +61,10 @@ var asset_dialog: FileDialog
 var recovery_dialog: ConfirmationDialog
 var autosave_timer: Timer
 var mcp_server: Node
+var mcp_menu: PopupMenu
+
+# Index of the MCP toggle entry inside the AI dropdown (after "AI Assist").
+const MCP_MENU_INDEX := 1
 
 func _ready() -> void:
 	settings.load("user://studio_settings.cfg")
@@ -80,48 +84,62 @@ func _ready() -> void:
 	_setup_mcp_server()
 
 func _build_ui() -> void:
-	var studio_theme := Theme.new()
-	studio_theme.default_font_size = 16
-	theme = studio_theme
+	# Skin comes from the project theme (res://studio_theme.tres, built by
+	# build_theme.gd); no local theme override here.
 	var root := VBoxContainer.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(root)
 	var toolbar := HFlowContainer.new()
 	root.add_child(toolbar)
+	# Toolbar layout (Photoshop-style grouped dropdowns, Colin 2026-12-04):
+	# project/file actions on the left, then the workshop openers, AI,
+	# history, the Add dropdown, selection/edit tools, mode, and the
+	# view/panel controls grouped at the end. Every entry fires the same
+	# handler the old standalone button used.
 	if OS.has_feature("web"):
 		_button(toolbar, "Web Map", _open_web_map)
 		_button(toolbar, "Save JSON", _save_web_map)
+		_button(toolbar, "AI Assist", _open_ai_assistant)
 	else:
 		_button(toolbar, "Open Project", _choose_project)
-		_button(toolbar, "New Map", _new_map)
-		_button(toolbar, "Open Map", _choose_map)
-		_button(toolbar, "Save", _save)
-		_button(toolbar, "Save As", _save_as)
-		_button(toolbar, "Publish", _publish_map)
+		_menu_button(toolbar, "Map", [
+			["New Map", _new_map],
+			["Open Map", _choose_map],
+		])
+		_menu_button(toolbar, "Save", [
+			["Save", _save],
+			["Save As", _save_as],
+			["Publish", _publish_map],
+		])
 		_button(toolbar, "Workshop", _open_workshop)
 		_button(toolbar, "Behaviors", _open_behavior_workspace)
 		_button(toolbar, "Content", _open_content_workshop)
-	_button(toolbar, "AI Assist", _open_ai_assistant)
-	if not OS.has_feature("web"):
-		_button(toolbar, "MCP: Off", _toggle_mcp_server)
+		var ai_menu := _menu_button(toolbar, "AI", [
+			["AI Assist", _open_ai_assistant],
+			["MCP: Off", _toggle_mcp_server],
+		])
+		mcp_menu = ai_menu.get_popup()
 	_button(toolbar, "Undo", _undo)
 	_button(toolbar, "Redo", _redo)
-	_button(toolbar, "+ Block", _add_block)
+	var add_entries: Array = [["Block", _add_block]]
 	if not OS.has_feature("web"):
-		_button(toolbar, "+ Asset", _choose_asset)
-	_button(toolbar, "+ Marker", _add_feature.bind("marker"))
-	_button(toolbar, "+ Light", _add_feature.bind("light"))
-	_button(toolbar, "+ Volume", _add_feature.bind("volume"))
-	_button(toolbar, "+ Nav", _add_feature.bind("navigation"))
+		add_entries.append(["Asset", _choose_asset])
+	add_entries.append_array([
+		["Marker", _add_feature.bind("marker")],
+		["Light", _add_feature.bind("light")],
+		["Volume", _add_feature.bind("volume")],
+		["Nav", _add_feature.bind("navigation")],
+	])
+	_menu_button(toolbar, "Add +", add_entries)
 	_button(toolbar, "Group", _group_selected)
 	_button(toolbar, "Gizmo: Move", _cycle_gizmo_mode)
 	_button(toolbar, "Delete", _delete_selected)
-	_button(toolbar, "Focus", _focus_selected)	
+	_button(toolbar, "Focus", _focus_selected)
 	_button(toolbar, "Mode: " + ("Navigate" if navigation_mode else "Edit"), _toggle_navigation_mode)
 	_button(toolbar, "Deck Controls", _show_controls)
 	_button(toolbar, "Hierarchy Panel", _toggle_hierarchy_panel)
 	_button(toolbar, "Inspector Panel", _toggle_inspector_panel)
-	_button(toolbar, "Reset Layout", _reset_layout)	
+	_button(toolbar, "Reset Layout", _reset_layout)
 	title = Label.new()
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	toolbar.add_child(title)
@@ -134,7 +152,9 @@ func _build_ui() -> void:
 	left.visible = bool(settings.get_value("workspace", "hierarchy_visible", true))
 	left.custom_minimum_size.x = 205
 	content.add_child(left)
-	left.add_child(_label("Hierarchy"))
+	var hierarchy_header := _label("Hierarchy")
+	hierarchy_header.theme_type_variation = "PanelHeader"
+	left.add_child(hierarchy_header)
 	hierarchy = ItemList.new()
 	hierarchy.select_mode = ItemList.SELECT_MULTI
 	hierarchy.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -195,6 +215,7 @@ func _build_ui() -> void:
 	inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_child(inspector)
 	status = _label("Select a Forgefall source directory to begin.")
+	status.theme_type_variation = "StatusBar"
 	root.add_child(status)
 	_build_tool_palette()
 	folder_dialog = FileDialog.new()
@@ -509,7 +530,7 @@ func _select_palette_tool(index: int) -> void:
 	palette_index = posmod(index, tool_actions.size())
 	for i in tool_grid.get_child_count():
 		var button: Button = tool_grid.get_child(i)
-		button.modulate = Color("#ffe099") if i == palette_index else Color.WHITE
+		button.modulate = Color("#9cc3f5") if i == palette_index else Color.WHITE
 	status.text = "Tool: " + str(tool_actions[palette_index]["name"]) + " — press A to use."
 
 func _activate_palette_tool(index: int) -> void:
@@ -592,9 +613,25 @@ func _button(parent: Node, caption: String, action: Callable) -> void:
 		button.add_to_group("mode_toggle")
 	if caption.begins_with("Gizmo:"):
 		button.add_to_group("gizmo_toggle")
-	if caption.begins_with("MCP:"):
-		button.add_to_group("mcp_toggle")
 	parent.add_child(button)
+
+# A Photoshop-style grouped dropdown for the toolbar: one MenuButton whose
+# popup entries each fire the handler the old standalone button used.
+# entries is an Array of [label, Callable] pairs, in menu order.
+func _menu_button(parent: Node, caption: String, entries: Array) -> MenuButton:
+	var menu_button := MenuButton.new()
+	menu_button.text = caption + " ▾"
+	menu_button.custom_minimum_size.y = 42
+	# The project theme styles MenuButton with the same boxed styleboxes
+	# as Button, so a dropdown looks like the button it replaced.
+	var popup := menu_button.get_popup()
+	var calls: Array[Callable] = []
+	for entry in entries:
+		popup.add_item(str(entry[0]))
+		calls.append(entry[1])
+	popup.index_pressed.connect(func(index: int) -> void: calls[index].call())
+	parent.add_child(menu_button)
+	return menu_button
 
 func _label(value: String) -> Label:
 	var label := Label.new()
@@ -754,7 +791,7 @@ func _mcp_port() -> int:
 	return clampi(int(settings.get_value("workspace", "mcp_port", 8772)), 1, 65535)
 
 func _mcp_on_message() -> String:
-	return "MCP server on http://127.0.0.1:%d/mcp — any local MCP client can edit the open map" % mcp_server.port()
+	return "MCP on :%d — bearer token in the Output panel (auth required)" % mcp_server.port()
 
 func _toggle_mcp_server() -> void:
 	_ensure_mcp_server()
@@ -770,10 +807,12 @@ func _toggle_mcp_server() -> void:
 	_update_mcp_button()
 
 func _update_mcp_button() -> void:
+	# The MCP toggle now lives as an entry in the AI dropdown; keep its
+	# label in sync with the server state ("MCP: Off" / "MCP: On :port").
+	if mcp_menu == null:
+		return
 	var running: bool = mcp_server != null and mcp_server.is_running()
-	for child in get_tree().get_nodes_in_group("mcp_toggle"):
-		if child is Button:
-			child.text = "MCP: On :%d" % mcp_server.port() if running else "MCP: Off"
+	mcp_menu.set_item_text(MCP_MENU_INDEX, "MCP: On :%d" % mcp_server.port() if running else "MCP: Off")
 
 func _open_web_map() -> void:
 	if web_map_window != null and is_instance_valid(web_map_window):
@@ -793,22 +832,31 @@ func _save_web_map() -> void:
 		web_map_window._download()
 
 func _publish_map() -> void:
+	var result := _publish_map_result()
+	if bool(result.get("ok", false)):
+		status.text = "Published native map scene and catalog entry."
+	elif str(result.get("error", "")) != "" and not bool(result.get("silent", false)):
+		status.text = str(result["error"])
+
+
+# The publish flow with a machine-readable result, so the MCP server can
+# publish without scraping the status line. The toolbar path above keeps
+# the exact status strings users already see.
+func _publish_map_result() -> Dictionary:
 	if map_doc.is_empty() or project_path.is_empty():
-		status.text = "Open a Forgefall project and map first."
-		return
+		return {"ok": false, "error": "Open a Forgefall project and map first."}
 	if not _save():
-		return
+		return {"ok": false, "error": status.text}
 	if _is_dirty() or not FileAccess.file_exists(Store.map_path(project_path, map_doc["id"])):
-		return
+		return {"ok": false, "error": "Map could not be saved cleanly; publish aborted.", "silent": true}
 	var executable := OS.get_environment("GODOT_EDITOR_PATH")
 	if executable.is_empty():
 		executable = OS.get_executable_path()
 	var output := []
 	var code := OS.execute(executable, ["--headless", "--path", project_path, "--script", "res://tools/studio_generate.gd", "--", str(map_doc["id"])], output, true)
 	if code == 0:
-		status.text = "Published native map scene and catalog entry."
-	else:
-		status.text = "Publish failed (" + str(code) + "): " + (str(output[0]) if not output.is_empty() else "Check Godot output.")
+		return {"ok": true, "error": ""}
+	return {"ok": false, "error": "Publish failed (" + str(code) + "): " + (str(output[0]) if not output.is_empty() else "Check Godot output.")}
 
 func _save_as() -> void:
 	if map_doc.is_empty():
@@ -1055,7 +1103,9 @@ func _refresh() -> void:
 func _refresh_inspector() -> void:
 	for child in inspector.get_children():
 		child.queue_free()
-	inspector.add_child(_label("Inspector"))
+	var inspector_header := _label("Inspector")
+	inspector_header.theme_type_variation = "PanelHeader"
+	inspector.add_child(inspector_header)
 	var item := _selected()
 	if item.is_empty():
 		inspector.add_child(_label("Select an instance."))

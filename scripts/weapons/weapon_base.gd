@@ -2,8 +2,9 @@
 # MW2-style hitscan weapon core. Subclasses / data-driven instances provide
 # stats (via Arsenal) and voxel viewmodels; this class owns the gunplay:
 # fire modes (auto/semi/bolt/pump), RPM gating, hitscan with hip/ADS spread
-# + movement penalty, linear damage falloff, headshots x2, per-weapon recoil
-# patterns with recovery, staged reloads (mag_out -> mag_in -> chamber),
+# + movement penalty, linear damage falloff, headshots x headshot_mult (the
+# multiplier is OWNED HERE, per weapon; EnemyBase does not apply it), per-weapon
+# recoil patterns with recovery, staged reloads (mag_out -> mag_in -> chamber),
 # muzzle flash (light + emissive quad, 40ms), pooled tracers, pooled shell
 # eject, idle sway + walk bob (suppressed in ADS), raise/lower timing.
 #
@@ -28,6 +29,7 @@ const MUZZLE_FLASH_TIME := 0.04     # 40ms flash
 const SHELL_POOL_SIZE := 10
 const SHELL_LIFE := 1.4
 const SHELL_GRAVITY := 9.8
+const DEFAULT_RELOAD_STAGES := [0.45, 0.85, 0.35] # mag_out, mag_in, chamber (fallback for bad stat dicts)
 const SWAY_AMOUNT := 0.010          # idle sway amplitude (radians-ish)
 const SWAY_SPEED := 1.6
 const BOB_AMOUNT := 0.022           # walk bob amplitude (meters)
@@ -112,6 +114,7 @@ const HIP_ROT := Vector3(0.0, -0.07, 0.0)
 const ADS_ROT := Vector3.ZERO
 const MAX_HITSCAN_RANGE := 400.0
 const MOVE_SPREAD_REF_SPEED := 6.0  # speed (m/s) at which move penalty maxes
+const HUD_SPREAD_PX_PER_RAD := 600.0 # crosshair gap pixels per radian of spread (HUD set_spread takes px)
 # BB-1c/BB-1d optic PiP lens (BB-1c ACOG — Colin: the full-screen 3x
 # FOV zoom STAYS, and the lens glass gets "a zoom and parallax effect"
 # on top; BB-1d — "Do it with all the sights not just the acog, the
@@ -232,7 +235,7 @@ var raise_time: float = 0.35
 var lower_time: float = 0.25
 var weight: float = WEIGHT_DEFAULT # BB-5: Arsenal "weight" stat (kg-flavoured)
 var weight_norm: float = 0.3125    # BB-5: derived in setup() — (weight - 2.5) / 8, clamped 0..1
-var reload_stages: Array = [0.45, 0.85, 0.35] # mag_out, mag_in, chamber
+var reload_stages: Array = DEFAULT_RELOAD_STAGES.duplicate() # mag_out, mag_in, chamber
 var cycle_time: float = 0.0      # bolt/pump re-chamber lockout
 var sfx_fire: String = "shot"
 
@@ -363,7 +366,8 @@ func setup(stats: Dictionary) -> void:
 	_w_bob_mult = float(wfx["bob_mult"])
 	_w_bob_rate_mult = float(wfx["bob_rate_mult"])
 	_w_dip_mult = float(wfx["land_dip_mult"])
-	reload_stages = (stats.get("reload_stages", [0.45, 0.85, 0.35]) as Array).duplicate()
+	reload_stages = (stats.get("reload_stages", DEFAULT_RELOAD_STAGES) as Array).duplicate()
+	_normalize_reload_stages()
 	cycle_time = float(stats.get("cycle_time", 0.0))
 	sfx_fire = str(stats.get("sfx_fire", "shot"))
 	# v0.5.3: forward-compat for mod-weapon Arsenal entries (custom
@@ -381,6 +385,9 @@ func setup(stats: Dictionary) -> void:
 	# off-axis aperture +38 px right of centre. Shared ADS_POS z is kept.
 	_optic = Arsenal.optic_class(weapon_id)
 	_ads_pos = _ads_pos_for(weapon_id)
+	# Item 16: apply an equipped Progression camo through the palette hook
+	# BEFORE the viewmodel geometry is built.
+	_apply_progression_camo()
 	_viewmodel = Arsenal.build_viewmodel(weapon_id)
 	_build_ads_dot()
 	add_child(_viewmodel)
@@ -389,6 +396,42 @@ func setup(stats: Dictionary) -> void:
 	_build_flash()
 	_build_shell_pool()
 	_setup_lens_pip()
+
+
+## Item 13: a short / malformed reload_stages array must never brick a
+## weapon (_tick_reload indexes stages 1 and 2 blindly). Pad missing
+## entries and replace non-numeric / negative ones with the default
+## stage times, so the array is always exactly three valid durations.
+func _normalize_reload_stages() -> void:
+	var src: Array = reload_stages
+	var out: Array = []
+	for i in DEFAULT_RELOAD_STAGES.size():
+		var v: Variant = src[i] if i < src.size() else null
+		if (v is float or v is int) and float(v) >= 0.0:
+			out.append(float(v))
+		else:
+			out.append(float(DEFAULT_RELOAD_STAGES[i]))
+	reload_stages = out
+
+
+## Item 16: an equipped Progression camo recolors the viewmodel through
+## Arsenal's palette hook. Duck-typed + guarded; no Progression autoload,
+## no method, or no equipped camo clears the hook, so the stock palette
+## (and therefore the default look) is byte-identical.
+func _apply_progression_camo() -> void:
+	var colors: Dictionary = {}
+	var tree := Engine.get_main_loop() as SceneTree
+	var prog: Node = tree.root.get_node_or_null("Progression") if tree != null else null
+	if prog != null and is_instance_valid(prog) and prog.has_method("get_equipped_camo_colors"):
+		var res: Variant = prog.call("get_equipped_camo_colors", weapon_id)
+		if res is Dictionary:
+			colors = res
+	var primary: Variant = colors.get("primary")
+	var accent: Variant = colors.get("accent")
+	if primary is Color and accent is Color:
+		Arsenal.set_camo_colors(primary as Color, accent as Color)
+	else:
+		Arsenal.clear_camo_colors()
 
 
 ## BB-5: every weight-derived feel multiplier, computed from weight_norm in
@@ -420,6 +463,7 @@ func set_visual_recipe(info: Dictionary) -> void:
 	if info.is_empty() or _viewmodel == null:
 		return
 	var family := Arsenal.visual_family_for(info, weapon_id)
+	_apply_progression_camo()
 	var replacement := Arsenal.build_viewmodel(weapon_id, info)
 	if replacement == null:
 		return
@@ -728,8 +772,9 @@ static func lens_eye_offset_for(local_sight: Vector3) -> Vector2:
 ## picture that registers 1:1 with the world seen around the housing
 ## — no magnification, pure parallax (the eye_offset swim rides on
 ## top, as on the ACOG). Pure function of the screen's camera-space
-## position/size and the lens fov; the ACOG never calls this (its
-## sample_rect stays the full frame — its zoom IS the extra fov).
+## position/size and the lens fov. BB-1e: the ACOG calls it too,
+## with its lens fov (main / 1.5) and the result shrunk by the 1.5
+## extra zoom — see _tick_lens_pip.
 static func lens_sample_rect_for(local_centre: Vector3, size: Vector2, fov_deg: float) -> Vector4:
 	var dist := maxf(-local_centre.z, 0.05)
 	var tan_v := tan(deg_to_rad(fov_deg) * 0.5)
@@ -765,14 +810,25 @@ func _tick_lens_pip() -> void:
 		_lens_mat.set_shader_parameter("eye_offset", off)
 		# BB-1d: the reflex picture is the screen's angular crop of
 		# the (unzoomed) lens frame, recomputed per frame so it
-		# tracks the ADS fov ramp; the ACOG's stays the full frame.
-		if _optic == "reflex" and _lens_screen != null and _camera != null:
+		# tracks the ADS fov ramp. BB-1e: the ACOG takes the same
+		# angular crop of ITS lens frame (fov = main / 1.5), shrunk
+		# by the pinned 1.5 extra zoom. The old full-frame sample
+		# MINIFIED the picture ~4.5x on the 34 mm quad — through
+		# the glass the world got SMALLER than the view around it
+		# (effective ~103 deg vs the 90 deg hip view: the sight
+		# zoomed OUT, Colin's report). The crop registers the
+		# displayed picture at exactly 1.5x the main view.
+		if _lens_screen != null and _camera != null:
 			var qm := (_lens_screen as MeshInstance3D).mesh as QuadMesh
 			if qm != null:
 				var centre := _camera.global_transform.affine_inverse() \
 					* _lens_screen.global_position
-				_lens_mat.set_shader_parameter("sample_rect",
-					lens_sample_rect_for(centre, qm.size, _camera.fov))
+				var rect := lens_sample_rect_for(centre, qm.size,
+					_camera.fov / lens_extra_zoom_for(_optic))
+				if _optic == "acog":
+					rect.z /= LENS_EXTRA_ZOOM
+					rect.w /= LENS_EXTRA_ZOOM
+				_lens_mat.set_shader_parameter("sample_rect", rect)
 	if _lens_active and _camera != null:
 		_lens_camera.global_transform = _camera.global_transform
 		# Colin's pins: the ACOG lens zoom is 1.5x the FOV zoom (the
@@ -830,6 +886,9 @@ func try_reload() -> void:
 		return
 	if mag >= mag_size or reserve <= 0:
 		return
+	# A queued burst must not survive a reload: otherwise the rounds still
+	# owed would resume (and dry-fire) the moment the mag seats.
+	_burst_left = 0
 	_reload_stage = _ReloadStage.MAG_OUT
 	_reload_t = float(reload_stages[0])
 	# Goal 2: ONE per-weapon reload file played once at reload start
@@ -954,12 +1013,34 @@ func _attempt_fire() -> void:
 
 func _current_spread() -> float:
 	var s := spread_hip
-	if _ads:
-		s *= ADS_SPREAD_MULT
-	var speed := _player_speed()
-	if speed > 0.5:
-		s += spread_move * clampf(speed / MOVE_SPREAD_REF_SPEED, 0.0, 1.0)
+	# Use the ADS BLEND, not the instantaneous flag: tapping ADS used to
+	# grant full sight accuracy before the sight had actually come up.
+	s *= lerpf(1.0, ADS_SPREAD_MULT, clampf(_ads_blend, 0.0, 1.0))
+	# Horizontal speed only: free-falling is not "moving" for spread.
+	var hspeed := _player_hspeed()
+	if hspeed > 0.5:
+		s += spread_move * clampf(hspeed / MOVE_SPREAD_REF_SPEED, 0.0, 1.0)
+	_push_hud_spread(s)
 	return s
+
+
+## Horizontal (planar) player speed — the movement spread driver.
+func _player_hspeed() -> float:
+	var v := _player_velocity()
+	return Vector2(v.x, v.z).length()
+
+
+## Item 16: hand the current spread to the HUD crosshair (set_spread takes
+## pixels). Duck-typed: no HUD in the group / no method is a silent no-op.
+func _push_hud_spread(spread: float) -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var hud := tree.get_first_node_in_group("hud")
+	if hud != null and hud.has_method("set_spread"):
+		hud.call("set_spread", spread * HUD_SPREAD_PX_PER_RAD)
 
 
 func _player_velocity() -> Vector3:
@@ -1030,13 +1111,19 @@ func _fire_hitscan() -> void:
 	for i in maxi(pellets, 1):
 		var dir := _spread_dir(spread)
 		var query := PhysicsRayQueryParameters3D.create(from, from + dir * MAX_HITSCAN_RANGE, 0xFFFFFFFF, exclude)
+		# Head hitboxes are Area3D nodes and the 4-arg create() leaves
+		# collide_with_areas at false — enable it on the returned query.
+		query.collide_with_areas = true
 		var hit := space.intersect_ray(query)
 		var hit_pos: Vector3 = hit.get("position", from + dir * MAX_HITSCAN_RANGE)
 		TracerPool.spawn(muzzle_pos, hit_pos)
 		# FX-only hook (no fire-logic change): dust puff where the bullet
 		# lands. Misses (empty hit) get no puff.
 		var collider: Object = hit.get("collider")
-		var hit_enemy: bool = collider != null and collider.has_method("take_damage")
+		# A head-hitbox Area3D has no take_damage of its own; resolve the
+		# owning enemy for the damage call (body hits resolve to themselves).
+		var damage_target: Object = _damage_target(collider)
+		var hit_enemy: bool = damage_target != null and damage_target.has_method("take_damage")
 		if not hit.is_empty():
 			ImpactFX.spawn(hit_pos, hit.get("normal", Vector3.UP))
 			# Goal 2: bullet-impact sound by surface, under the gunfire
@@ -1056,6 +1143,8 @@ func _fire_hitscan() -> void:
 			var dmg := _falloff_damage(dist)
 			var head := _is_headshot(collider)
 			if head:
+				# Headshot damage is OUR job (per-weapon multiplier);
+				# take_damage() below must not multiply it a second time.
 				dmg *= headshot_mult
 			# v0.5.8 CLASSES: the shooter's class kit (damage + crit) —
 			# one hook. Duck-typed: stock player exposes class_*(); a
@@ -1077,7 +1166,7 @@ func _fire_hitscan() -> void:
 					"weapon_id": weapon_id}
 				var hres := ModHookRegistry.run_hooks(mod_hooks, "on_hit", hit_api, hit_ctx)
 				dmg *= float(hres.get("damage_mult", 1.0))
-			if collider != null and collider.has_method("take_damage"):
+			if collider != null and damage_target != null and damage_target.has_method("take_damage"):
 				# v0.5.8 elemental emitters: a weapon built with an
 				# "element" meta (Forge weapon + element composition)
 				# deals its FULL hit damage AS that element — typed
@@ -1086,21 +1175,21 @@ func _fire_hitscan() -> void:
 				# at the impact point.
 				var element := str(get_meta("elemental_ammo", "")) if has_meta("elemental_ammo") else ""
 				if ElementalEmitter.is_element(element):
-					ElementalEmitter.apply_to_target(collider, element, dmg, hit_pos)
+					ElementalEmitter.apply_to_target(damage_target, element, dmg, hit_pos)
 					var scene := get_tree().current_scene if get_tree() != null else null
 					if scene != null:
 						ElementalEmitter.spawn_visual_burst(scene, element, hit_pos, 1.2)
 				else:
-					collider.take_damage(dmg, hit_pos, head)
+					damage_target.take_damage(dmg, hit_pos, head)
 				hit_enemy_this_round = true
-				_notify_hit(collider, head)
-				if ModHookRegistry.target_is_dead(collider) and not mod_hooks.is_empty():
-					var iid := collider.get_instance_id()
+				_notify_hit(damage_target, head)
+				if ModHookRegistry.target_is_dead(damage_target) and not mod_hooks.is_empty():
+					var iid := damage_target.get_instance_id()
 					if not killed_ids.has(iid):
 						killed_ids[iid] = true
 						var kill_api := _mod_api()
 						var kill_ctx := {"position": hit_pos, "hit_position": hit_pos,
-							"damage": dmg, "target": collider, "headshot": head,
+							"damage": dmg, "target": damage_target, "headshot": head,
 							"weapon_id": weapon_id}
 						ModHookRegistry.run_hooks(mod_hooks, "on_kill", kill_api, kill_ctx)
 
@@ -1126,6 +1215,27 @@ func _is_headshot(collider: Object) -> bool:
 		return true
 	var p := n.get_parent()
 	return p != null and p.is_in_group("enemy_head")
+
+
+## The object that actually owns the damage for a ray collider. Head
+## hitboxes are bare Area3D nodes in group "enemy_head" (no take_damage
+## of their own), so a head hit resolves UP the parent chain to the
+## EnemyBase. Every other collider resolves to itself — walls and props
+## still take no damage exactly as before.
+static func _damage_target(collider: Object) -> Object:
+	if collider == null:
+		return null
+	if collider.has_method("take_damage"):
+		return collider
+	var n := collider as Node
+	if n == null or not n.is_in_group("enemy_head"):
+		return null
+	n = n.get_parent()
+	while n != null:
+		if n.has_method("take_damage"):
+			return n
+		n = n.get_parent()
+	return null
 
 
 func _notify_hit(collider: Object, headshot: bool) -> void:
@@ -1178,7 +1288,15 @@ func _apply_recoil() -> void:
 func _recover_recoil(delta: float) -> void:
 	if _recoil_debt.length_squared() < 0.0000001:
 		return
-	if _player == null or not is_instance_valid(_player) or not _player.has_method("add_look"):
+	if _player == null or not is_instance_valid(_player):
+		_recoil_debt = Vector2.ZERO
+		return
+	# The banked debt is RAW camera rotation, so it must be replayed through
+	# the raw path: add_look() scales by ads_sensitivity / optics zoom when
+	# ADS, which over-corrected the kick as soon as ADS blended in or out.
+	# Teams without add_look_raw (test doubles) keep the legacy call.
+	var raw := _player.has_method("add_look_raw")
+	if not raw and not _player.has_method("add_look"):
 		_recoil_debt = Vector2.ZERO
 		return
 	# Goal 1: settle delay first (kick reads), then exponential recovery
@@ -1190,7 +1308,10 @@ func _recover_recoil(delta: float) -> void:
 	var tau := maxf(recoil_recover_time / 3.0, 0.02)
 	var k := 1.0 - exp(-delta / tau)
 	var step := _recoil_debt * k
-	_player.add_look(-step)
+	if raw:
+		_player.add_look_raw(-step)
+	else:
+		_player.add_look(-step)
 	_recoil_debt -= step
 	if _recoil_debt.length_squared() < 0.0000001:
 		_recoil_debt = Vector2.ZERO
@@ -1337,6 +1458,11 @@ func _build_shell_pool() -> void:
 		mi.material_override = mat
 		mi.visible = false
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Casings live in WORLD space: the pool is parented to the weapon
+		# node (which rides the camera), so without top_level every
+		# global_position write had the parent's motion re-added and the
+		# ejected shell followed the player around.
+		mi.top_level = true
 		add_child(mi)
 		_shells.append({"node": mi, "vel": Vector3.ZERO, "life": 0.0})
 
@@ -1363,11 +1489,12 @@ func _eject_shell() -> void:
 func _process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	# Goal 3 BURST: spend queued burst rounds as the RPM cooldown clears.
-	# Empty mag cancels the burst (dry-fire + auto-reload come from
-	# _attempt_fire's own path, so stop here to avoid a dry-fire loop).
+	# Empty mag still runs _attempt_fire's dry-fire + auto-reload path (once,
+	# not a loop) instead of silently dropping the burst.
 	if _burst_left > 0:
 		if mag <= 0:
 			_burst_left = 0
+			_attempt_fire()
 		elif _cooldown <= 0.0 and not _lowering and _raise_t >= raise_time \
 				and _reload_stage == _ReloadStage.NONE and _cycle_t <= 0.0:
 			_burst_left -= 1

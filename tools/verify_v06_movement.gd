@@ -15,6 +15,31 @@
 # Exit 0 = all checks pass; any FAIL prints and exits 1.
 extends SceneTree
 
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT persist across frames for an action that is
+# also bound to a joypad AXIS (move_forward/back/left/right). Godot clears the
+# API-pressed strength after ~2 frames, so headless movement tests measured
+# 0.00 m/s and failed. InputEventAction through parse_input_event() persists
+# like a real key press and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
 # GrappleHook.Mode enum: IDLE = 0, DIRECT = 1, PENDULUM = 2.
 const MODE_DIRECT := 1
 const MODE_PENDULUM := 2
@@ -89,7 +114,7 @@ func _process(_delta: float) -> bool:
 			_player.velocity = Vector3(0.0, 0.0, -7.0)
 			_player.rotation = Vector3.ZERO
 			_player.call("_end_wallrun")
-			Input.action_press("move_forward", 1.0)
+			_press("move_forward")
 			_max_abs_vy = 0.0
 			_phase = 2
 			_frames = 0
@@ -105,7 +130,7 @@ func _process(_delta: float) -> bool:
 				"wall-run still moves forward along the wall (vz %.2f)" % _player.velocity.z)
 			_check(_player.position.z < 5.0,
 				"wall-run advanced forward (z %.2f < 5.0)" % _player.position.z)
-			Input.action_release("move_forward")
+			_release("move_forward")
 			_player.call("_end_wallrun")
 			_phase = 3
 			_frames = 0

@@ -152,26 +152,46 @@ func serialize() -> Dictionary:
 	return {"players": players, "team_scores": _team_scores.duplicate()}
 
 
+## Type-safe scalar coercion: a malformed snapshot field must never abort
+## the handler with a Variant conversion error.
+static func _safe_int(value: Variant, fallback: int = 0) -> int:
+	if value is int:
+		return int(value)
+	if value is float and is_finite(float(value)):
+		return int(value)
+	if value is bool:
+		return 1 if bool(value) else 0
+	return fallback
+
+
 func apply_snapshot(data: Dictionary) -> void:
 	_rows.clear()
 	_team_scores = [0, 0]
-	for entry in data.get("players", []):
-		if not (entry is Dictionary):
-			continue
-		var pid := int(entry.get("peer_id", -1))
-		if pid < 0:
-			continue
-		_rows[pid] = {
-			"name": str(entry.get("name", "PLAYER %d" % pid)),
-			"team": clampi(int(entry.get("team", 0)), 0, 1),
-			"kills": int(entry.get("kills", 0)),
-			"deaths": int(entry.get("deaths", 0)),
-			"score": int(entry.get("score", 0)),
-			"alive": bool(entry.get("alive", true)),
-		}
+	# `players` may be ANY type from a malformed packet; only iterate Arrays.
+	var raw_players: Variant = data.get("players", [])
+	if raw_players is Array:
+		for entry in raw_players:
+			if not (entry is Dictionary):
+				continue
+			var row: Dictionary = entry
+			var pid := _safe_int(row.get("peer_id", -1), -1)
+			if pid < 0:
+				continue
+			var alive_v: Variant = row.get("alive", true)
+			_rows[pid] = {
+				"name": str(row.get("name", "PLAYER %d" % pid)),
+				"team": clampi(_safe_int(row.get("team", 0)), 0, 1),
+				"kills": _safe_int(row.get("kills", 0)),
+				"deaths": _safe_int(row.get("deaths", 0)),
+				"score": _safe_int(row.get("score", 0)),
+				"alive": bool(alive_v) if alive_v is bool else true,
+			}
 	var ts: Variant = data.get("team_scores", [])
-	if ts is Array and ts.size() >= 2:
-		_team_scores = [int(ts[0]), int(ts[1])]
+	if ts is Array and (ts as Array).size() >= 2:
+		_team_scores = [
+			maxi(0, _safe_int((ts as Array)[0])),
+			maxi(0, _safe_int((ts as Array)[1])),
+		]
 	_rebuild()
 	score_updated.emit()
 

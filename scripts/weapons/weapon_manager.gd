@@ -122,6 +122,10 @@ func _process(_delta: float) -> void:
 	# drops the baked multipliers + custom projectile). Base weapons
 	# cost one begins_with check each — see prune_stale_mod_weapons().
 	prune_stale_mod_weapons()
+	# Item 4: a slot replaced mid-swap used to leave _current on a freed
+	# node. Never dereference a dead instance: drop the pointer instead.
+	if _current != null and not is_instance_valid(_current):
+		_current = null
 	# v0.5.3: on_damage_taken hooks for the equipped mod weapon (see
 	# _poll_damage_taken). Runs even when there is no current weapon —
 	# it only tracks HP then.
@@ -159,8 +163,10 @@ func _process(_delta: float) -> void:
 			_cycle_slot(1)
 		elif InputMap.has_action("weapon_prev") and Input.is_action_just_pressed("weapon_prev"):
 			_cycle_slot(-1)
-	# Fire / reload routing.
-	if not _switching:
+	# Fire / reload routing. Item 15: a dead player must not keep firing
+	# or reloading out of the death slump. Duck-typed: a player without
+	# is_alive() keeps the old (always allowed) behaviour.
+	if not _switching and _player_alive():
 		if InputMap.has_action("fire"):
 			if Input.is_action_just_pressed("fire"):
 				_current.trigger_pressed()
@@ -170,6 +176,14 @@ func _process(_delta: float) -> void:
 				_current.trigger_released()
 		if InputMap.has_action("reload") and Input.is_action_just_pressed("reload"):
 			_current.try_reload()
+
+
+## Item 15: is the player alive? Duck-typed — true when the player has no
+## is_alive() method (older player doubles), so behaviour is unchanged there.
+func _player_alive() -> bool:
+	if _player != null and is_instance_valid(_player) and _player.has_method("is_alive"):
+		return bool(_player.call("is_alive"))
+	return true
 
 
 ## Cycle to the next (+1) / previous (-1) weapon slot that actually
@@ -207,13 +221,22 @@ func switch_to(slot: String) -> void:
 		return
 	_switching = true
 	var old := _current
-	old.begin_lower()
-	old.set_ads(false)
-	await get_tree().create_timer(old.lower_time).timeout
-	if not is_instance_valid(old):
+	var lower_time := 0.0
+	if old != null and is_instance_valid(old):
+		lower_time = old.lower_time
+		old.begin_lower()
+		old.set_ads(false)
+	await get_tree().create_timer(lower_time).timeout
+	# Item 4: the weapon we lowered (or the target slot) may have been
+	# replaced by set_slot() while we waited. Re-read the slot and always
+	# leave _current on a live weapon — or explicitly null.
+	if old != null and is_instance_valid(old):
+		old.on_unequip()
+	if not _weapons.has(slot) or _weapons[slot] == null \
+			or not is_instance_valid(_weapons[slot]):
+		_current = null
 		_switching = false
 		return
-	old.on_unequip()
 	_current_slot = slot
 	_current = _weapons[slot]
 	_current.attach(_player, _camera)
@@ -335,14 +358,17 @@ func set_slot(slot: String, weapon_id: String) -> void:
 		old.queue_free()
 	var w := _build_weapon(weapon_id)
 	_weapons[slot] = w
-	if _current_slot == slot and not _switching:
+	# Item 4: ALWAYS repoint _current for the current slot — even while a
+	# swap is in flight — so the freed old weapon can never be dereferenced.
+	if _current_slot == slot:
 		_current = w
-		_current.on_equip()
-		_current.set_ads(_ads_active)
-		_push_ads_zoom()
-		_push_weapon_weight()
-		_push_sprint()
-		weapon_changed.emit(_current.display_name)
+		if not _switching:
+			_current.on_equip()
+			_current.set_ads(_ads_active)
+			_push_ads_zoom()
+			_push_weapon_weight()
+			_push_sprint()
+			weapon_changed.emit(_current.display_name)
 
 
 ## BB-1: the player's FOV zoom + ADS sensitivity scale come from the
@@ -404,6 +430,11 @@ func _set_script_mod_slot(slot: String, weapon_id: String) -> void:
 		old.on_unequip()
 		old.queue_free()
 	_weapons[slot] = null
+	if _current_slot == slot:
+		# Item 4: the current weapon is now freed — clear the pointer so no
+		# _process tick dereferences it. The rebuild below (or the fallback)
+		# repoints _current through set_slot().
+		_current = null
 	var mod_id := Arsenal.mod_id_of(weapon_id)
 	ModLoader.find_mod(mod_id)
 	ModLoader.find_mod(mod_id)
@@ -417,6 +448,20 @@ func _set_script_mod_slot(slot: String, weapon_id: String) -> void:
 	if _weapons.get(slot) == null:
 		push_warning("WeaponManager: script mod '%s' granted no weapon (%s) — slot falls back." % [mod_id, msg])
 		set_slot(slot, str(DEFAULT_LOADOUT.get(slot, "")))
+	# Item 4: never leave the current slot without a live weapon (a
+	# misbehaving mod script may not have granted one).
+	if _current_slot == slot and (_current == null or not is_instance_valid(_current)):
+		var rebuilt: WeaponBase = _weapons.get(slot)
+		if rebuilt != null and is_instance_valid(rebuilt):
+			_current = rebuilt
+			_current.attach(_player, _camera)
+			_current.on_equip()
+			_current.set_ads(_ads_active)
+			_push_ads_zoom()
+			_push_weapon_weight()
+			_push_sprint()
+		else:
+			_switching = false
 
 
 ## v0.5.9 MOD WEAPONS: drop equipped mod weapons whose mod is no longer

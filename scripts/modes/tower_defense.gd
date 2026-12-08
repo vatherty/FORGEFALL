@@ -242,8 +242,8 @@ func _release_wave_manager() -> void:
 	_held_wm = null
 
 
-## The Ready control's action (button press, ui_accept shortcut, or a
-## direct call from tests). Only valid in a build phase that is still
+## The Ready control's action (deliberate mouse/touch click on the
+## button, the R3 shortcut, or a direct call from tests). Only valid in a build phase that is still
 ## waiting; returns false otherwise so double-presses are harmless.
 ## Releases the WaveManager hold and arms its build timer to expire
 ## on its next tick, so the wave starts through the manager's normal
@@ -271,14 +271,18 @@ func _on_ready_button_pressed() -> void:
 	press_ready()
 
 
-## Keyboard / controller shortcut for the Ready control: ui_accept
-## (Enter / pad A per InputBindings) while a build phase waits.
-## _unhandled_input so focused UI (the Forge menu, the Ready button
-## itself) consumes the event first and this never double-fires.
+## Controller shortcut for the Ready control: R3 (right-stick click)
+## ONLY, via the dedicated td_start_wave action (Colin 2026-12-04).
+## This used to accept ui_accept (Enter / pad A) — and pad A is also
+## Jump, while Enter / A are how the Forge menu confirms a placement —
+## so menu selections and even jumps started the wave early. ui_accept
+## must never start a wave again. _unhandled_input so focused UI (the
+## Forge menu) consumes its own events first and this only sees what
+## nobody else claimed.
 func _unhandled_input(event: InputEvent) -> void:
 	if not running or phase != "build" or not awaiting_ready:
 		return
-	if event.is_action_pressed("ui_accept"):
+	if event.is_action_pressed("td_start_wave"):
 		press_ready()
 		get_viewport().set_input_as_handled()
 
@@ -289,7 +293,7 @@ func _update_ready_ui() -> void:
 	if _ready_button == null or not is_instance_valid(_ready_button):
 		return
 	_ready_button.visible = running and phase == "build" and awaiting_ready
-	_ready_button.text = "READY — START WAVE %d" % (wave + 1)
+	_ready_button.text = "R3 — START WAVE %d" % (wave + 1)
 
 
 # --- Leaks: enemies reaching the core are destroyed at it -------------------
@@ -465,10 +469,15 @@ func _build_chip() -> void:
 	# layer, centred under the core-HP readout. Visible only while a
 	# build phase waits; the label names the wave it starts. Mouse /
 	# touch clickable (the build phase has the Forge menu open, so a
-	# cursor is up); Enter / pad A also triggers it via
-	# _unhandled_input.
+	# cursor is up) — that deliberate click is a valid wave start.
+	# FOCUS_NONE is load-bearing: a focused Button is ACTIVATED by
+	# ui_accept (Enter / pad A), which used to let menu confirms and
+	# jumps "press" this button and start the wave. With no focus it
+	# can only be clicked, and the controller path is R3 only (see
+	# _unhandled_input).
 	_ready_button = Button.new()
 	_ready_button.name = "ReadyButton"
+	_ready_button.focus_mode = Control.FOCUS_NONE
 	_ready_button.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_ready_button.offset_left = -190.0
 	_ready_button.offset_right = 190.0
@@ -476,7 +485,7 @@ func _build_chip() -> void:
 	_ready_button.offset_bottom = 140.0
 	StencilStyle.primary_button(_ready_button)
 	_ready_button.add_theme_font_size_override("font_size", 26)
-	_ready_button.text = "READY — START WAVE 1"
+	_ready_button.text = "R3 — START WAVE 1"
 	_ready_button.pressed.connect(_on_ready_button_pressed)
 	_chip_layer.add_child(_ready_button)
 	_update_chip()
@@ -487,7 +496,7 @@ func _update_chip() -> void:
 		return
 	var text := "CORE %d / %d   —   WAVE %d" % [int(ceil(core_hp)), int(CORE_MAX_HP), maxi(wave, 1)]
 	if phase == "build":
-		text += "   —   BUILD PHASE — PRESS READY FOR WAVE %d" % (wave + 1)
+		text += "   —   BUILD PHASE — PRESS R3 FOR WAVE %d" % (wave + 1)
 	elif phase == "over":
 		text = "CORE DESTROYED"
 	if text != _chip_text:

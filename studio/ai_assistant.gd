@@ -67,7 +67,7 @@ func _build_ui() -> void:
 	apply_button.disabled = true
 	apply_button.pressed.connect(_apply)
 	root.add_child(apply_button)
-	status_label = _label("Supported actions: add_block, move_instance, recolor_instance, rename_instance.")
+	status_label = _label("Supported actions: add_block, add_asset, add_marker, add_light, add_volume, add_navigation, move_instance, recolor_instance, rename_instance, delete_instance, duplicate_instance, resize_instance, rotate_instance, set_marker_type, set_volume_type, assign_behavior, set_group.")
 	root.add_child(status_label)
 	var picker := FileDialog.new()
 	picker.name = "ImagePicker"
@@ -206,7 +206,7 @@ func _preview() -> void:
 	if editor == null or editor.map_doc.is_empty():
 		status_label.text = "Create or open a map first."
 		return
-	proposal = Proposals.parse_response(response_edit.text, editor.map_doc)
+	proposal = Proposals.parse_response(response_edit.text, editor.map_doc, {"project_path": str(editor.project_path)})
 	if str(proposal.get("error", "")) != "":
 		status_label.text = str(proposal["error"])
 		return

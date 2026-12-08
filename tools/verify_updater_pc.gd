@@ -35,6 +35,14 @@ var _fail := 0
 var _test_dir := ""
 var _pc_script: Script = null
 
+## A syntactically valid SHA-256 for manifests that are expected to pass.
+const TEST_SHA := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+## An allowlisted download host (the project's own Pages site).
+const TEST_HOST := "https://vatherty.github.io/Forgefall-updates/"
+
+## The integrity helper, loaded directly so its primitives are covered too.
+const UpdateIntegrity = preload("res://scripts/core/update_integrity.gd")
+
 
 func _check(name: String, cond: bool) -> void:
 	if cond:
@@ -49,7 +57,7 @@ func _json_bytes(s: String) -> PackedByteArray:
 	return s.to_utf8_buffer()
 
 
-func _manifest_body(code: int, win_url: String, lin_url: String) -> PackedByteArray:
+func _manifest_body(code: int, win_url: String, lin_url: String, sha := TEST_SHA) -> PackedByteArray:
 	var d := {
 		"version_code": code,
 		"version_name": "9.9.%d" % code,
@@ -57,8 +65,10 @@ func _manifest_body(code: int, win_url: String, lin_url: String) -> PackedByteAr
 	}
 	if not win_url.is_empty():
 		d["windows_url"] = win_url
+		d["windows_sha256"] = sha
 	if not lin_url.is_empty():
 		d["linux_url"] = lin_url
+		d["linux_sha256"] = sha
 	return _json_bytes(JSON.stringify(d))
 
 
@@ -86,53 +96,112 @@ func _initialize() -> void:
 	_check("download_url_for missing key returns empty",
 		_pc_script.call("download_url_for", "Linux", {"windows_url": "W"}) == "")
 
-	# --- Manifest parsing ---
+	# --- Manifest parsing (URL selection) ---
 	var good: Dictionary = _pc_script.call("parse_manifest",
-		_manifest_body(23, "https://x/win.zip", "https://x/lin.zip"), "Linux")
+		_manifest_body(23, TEST_HOST + "win.zip", TEST_HOST + "lin.zip"), "Linux")
 	_check("parse_manifest valid on Linux ok", bool(good["ok"]))
 	_check("parse_manifest code 23", int(good["version_code"]) == 23)
-	_check("parse_manifest Linux URL selected", str(good["download_url"]) == "https://x/lin.zip")
+	_check("parse_manifest Linux URL selected", str(good["download_url"]) == TEST_HOST + "lin.zip")
+	_check("parse_manifest exposes the platform SHA-256", str(good["sha256"]) == TEST_SHA)
 	var good_win: Dictionary = _pc_script.call("parse_manifest",
-		_manifest_body(23, "https://x/win.zip", "https://x/lin.zip"), "Windows")
-	_check("parse_manifest Windows URL selected", str(good_win["download_url"]) == "https://x/win.zip")
+		_manifest_body(23, TEST_HOST + "win.zip", TEST_HOST + "lin.zip"), "Windows")
+	_check("parse_manifest Windows URL selected", str(good_win["download_url"]) == TEST_HOST + "win.zip")
 	var bad_json: Dictionary = _pc_script.call("parse_manifest", _json_bytes("{not json"), "Linux")
 	_check("parse_manifest malformed JSON not ok", not bool(bad_json["ok"]))
 	var no_code: Dictionary = _pc_script.call("parse_manifest",
 		_json_bytes('{"version_name":"1.0","windows_url":"W","linux_url":"L"}'), "Linux")
 	_check("parse_manifest missing version_code not ok", not bool(no_code["ok"]))
 	var zero_code: Dictionary = _pc_script.call("parse_manifest",
-		_manifest_body(0, "W", "L"), "Linux")
+		_manifest_body(0, TEST_HOST + "win.zip", TEST_HOST + "lin.zip"), "Linux")
 	_check("parse_manifest zero version_code not ok", not bool(zero_code["ok"]))
 	var no_url: Dictionary = _pc_script.call("parse_manifest",
-		_manifest_body(23, "https://x/win.zip", ""), "Linux")
+		_manifest_body(23, TEST_HOST + "win.zip", ""), "Linux")
 	_check("parse_manifest missing THIS-platform URL not ok", not bool(no_url["ok"]))
 	var win_only: Dictionary = _pc_script.call("parse_manifest",
-		_manifest_body(23, "https://x/win.zip", ""), "Windows")
+		_manifest_body(23, TEST_HOST + "win.zip", ""), "Windows")
 	_check("parse_manifest Windows-only manifest ok on Windows", bool(win_only["ok"]))
 
-	# --- Helper script generation (paths with spaces) ---
-	var inst := "C:/Games/My Game"
-	var staging := "C:/Users/Test User/AppData/Roaming/Godot/app_userdata/FORGEFALL/updates/staging"
-	var zip_p := "C:/Users/Test User/AppData/Roaming/Godot/app_userdata/FORGEFALL/updates/forgefall-update.zip"
-	var bat: String = _pc_script.call("build_update_bat", inst, staging, zip_p, "forgefall.exe", 1234)
-	_check("bat: install dir quoted", bat.contains("set \"INSTALL_DIR=C:/Games/My Game\""))
-	_check("bat: staging dir quoted", bat.contains("set \"STAGING_DIR=" + staging + "\""))
+	# --- Manifest parsing (integrity gate) ---
+	# A manifest without a usable digest or on a foreign host is NOT
+	# actionable: the updater must refuse it rather than execute whatever
+	# the URL returns.
+	var no_sha: Dictionary = _pc_script.call("parse_manifest",
+		_manifest_body(23, TEST_HOST + "win.zip", TEST_HOST + "lin.zip", ""), "Linux")
+	_check("parse_manifest missing SHA-256 is rejected", not bool(no_sha["ok"]))
+	var short_sha: Dictionary = _pc_script.call("parse_manifest",
+		_manifest_body(23, TEST_HOST + "win.zip", TEST_HOST + "lin.zip", "abc123"), "Linux")
+	_check("parse_manifest malformed SHA-256 is rejected", not bool(short_sha["ok"]))
+	var http_url: Dictionary = _pc_script.call("parse_manifest",
+		_manifest_body(23, "http://vatherty.github.io/x.zip", "http://vatherty.github.io/y.zip"), "Linux")
+	_check("parse_manifest rejects plain http", not bool(http_url["ok"]))
+	var foreign: Dictionary = _pc_script.call("parse_manifest",
+		_manifest_body(23, "https://evil.example/x.zip", "https://evil.example/y.zip"), "Linux")
+	_check("parse_manifest rejects a foreign download host", not bool(foreign["ok"]))
+	var spoof: Dictionary = _pc_script.call("parse_manifest",
+		_manifest_body(23, "", "https://vatherty.github.io@evil.example/y.zip"), "Linux")
+	_check("parse_manifest rejects a userinfo host spoof", not bool(spoof["ok"]))
+
+	# --- Integrity primitives ---
+	_check("integrity: valid sha accepted", UpdateIntegrity.is_sha256_hex(TEST_SHA))
+	_check("integrity: short sha rejected", not UpdateIntegrity.is_sha256_hex("abc"))
+	_check("integrity: non-hex sha rejected", not UpdateIntegrity.is_sha256_hex("zz".repeat(32)))
+	_check("integrity: https allowlisted url accepted",
+		UpdateIntegrity.is_allowed_url(TEST_HOST + "a.zip", ["vatherty.github.io"]))
+	_check("integrity: http rejected",
+		not UpdateIntegrity.is_allowed_url("http://vatherty.github.io/a.zip", ["vatherty.github.io"]))
+	_check("integrity: foreign host rejected",
+		not UpdateIntegrity.is_allowed_url("https://evil.example/a.zip", ["vatherty.github.io"]))
+	var hash_file := _test_dir.path_join("hash.bin")
+	var hash_w := FileAccess.open(hash_file, FileAccess.WRITE)
+	if hash_w != null:
+		hash_w.store_string("hello")
+		hash_w.close()
+	var real_digest := FileAccess.get_sha256(hash_file)
+	_check("integrity: verify_file accepts the real digest",
+		UpdateIntegrity.verify_file(hash_file, real_digest))
+	_check("integrity: verify_file rejects a wrong digest",
+		not UpdateIntegrity.verify_file(hash_file, TEST_SHA))
+	_check("integrity: verify_file rejects a missing file",
+		not UpdateIntegrity.verify_file(_test_dir.path_join("nope.bin"), real_digest))
+
+	# --- Helper script generation (path-free by construction) ---
+	# The helpers used to interpolate install paths straight into .bat/.sh
+	# source. A directory name containing '&', '%' or '$(...)' was then
+	# executable. The builders now take ONLY the pid: Windows reads the
+	# paths from sidecar files, Linux from argv. These assertions pin that
+	# contract, including that no sample path appears in the output.
+	var samples := [
+		"C:/Games/My Game", "/home/test user/games/forgefall",
+		"/tmp/x $(touch /tmp/pwned)", "C:/Games/A & B",
+	]
+	var bat: String = _pc_script.call("build_update_bat", 1234)
 	_check("bat: waits on game PID", bat.contains("PID eq 1234"))
+	_check("bat: reads paths from sidecar files", bat.contains("set /p INSTALL_DIR=<"))
 	_check("bat: xcopy staging over install dir", bat.contains("xcopy /E /Y /Q"))
 	_check("bat: relaunches exe", bat.contains("start \"\" \"%INSTALL_DIR%\\%EXE_NAME%\""))
-	_check("bat: cleans staging + zip + self", bat.contains("rmdir /S /Q") and bat.contains("del \"%ZIP_PATH%\"") and bat.contains("del \"%~f0\""))
+	_check("bat: cleans staging + zip + self",
+		bat.contains("rmdir /S /Q") and bat.contains("del \"%ZIP_PATH%\"") and bat.contains("del \"%~f0\""))
+	var bat_clean := true
+	for s in samples:
+		if bat.contains(str(s)):
+			bat_clean = false
+	_check("bat: contains NO filesystem path (injection-proof)", bat_clean)
 
-	var lin_inst := "/home/test user/games/forgefall"
-	var lin_staging := "/home/test user/.local/share/godot/app_userdata/FORGEFALL/updates/staging"
-	var lin_zip := "/home/test user/.local/share/godot/app_userdata/FORGEFALL/updates/forgefall-update.zip"
-	var sh: String = _pc_script.call("build_update_sh", lin_inst, lin_staging, lin_zip, "forgefall.x86_64", 5678)
-	_check("sh: install dir quoted", sh.contains("INSTALL_DIR=\"/home/test user/games/forgefall\""))
-	_check("sh: staging dir quoted", sh.contains("STAGING_DIR=\"" + lin_staging + "\""))
+	var sh: String = _pc_script.call("build_update_sh", 5678)
+	_check("sh: install dir from argv", sh.contains("INSTALL_DIR=\"$1\""))
+	_check("sh: staging dir from argv", sh.contains("STAGING_DIR=\"$2\""))
+	_check("sh: zip + exe from argv", sh.contains("ZIP_PATH=\"$3\"") and sh.contains("EXE_NAME=\"$4\""))
 	_check("sh: waits on game PID", sh.contains("GAME_PID=5678") and sh.contains("kill -0 \"$GAME_PID\""))
 	_check("sh: copies staging over install dir", sh.contains("cp -rf \"$STAGING_DIR\"/. \"$INSTALL_DIR\"/"))
 	_check("sh: chmod +x on binary", sh.contains("chmod +x \"$INSTALL_DIR/$EXE_NAME\""))
 	_check("sh: relaunches binary detached", sh.contains("nohup \"$INSTALL_DIR/$EXE_NAME\""))
-	_check("sh: cleans staging + zip + self", sh.contains("rm -rf \"$STAGING_DIR\"") and sh.contains("rm -f \"$ZIP_PATH\"") and sh.contains("rm -- \"$0\""))
+	_check("sh: cleans staging + zip + self",
+		sh.contains("rm -rf \"$STAGING_DIR\"") and sh.contains("rm -f \"$ZIP_PATH\"") and sh.contains("rm -- \"$0\""))
+	var sh_clean := true
+	for s in samples:
+		if sh.contains(str(s)):
+			sh_clean = false
+	_check("sh: contains NO filesystem path (injection-proof)", sh_clean)
 
 	# --- ZIP extraction (+ zip-slip rejection) ---
 	var zip_path := _test_dir.path_join("test.zip")
@@ -180,18 +249,29 @@ func _initialize() -> void:
 		FileAccess.get_file_as_string("res://project.godot").contains("UpdaterPC="))
 
 	# --- version_pc.json manifest file ---
+	# The manifest is generated by the publish flow (builds FIRST, manifests
+	# LAST) and is gitignored. In a clean checkout it does not exist: that is
+	# a SKIP, not a failure. When it IS present it must satisfy the same
+	# integrity contract the updater enforces at runtime.
 	var manifest_text := FileAccess.get_file_as_string("res://updates/version_pc.json")
-	var manifest: Variant = JSON.parse_string(manifest_text)
-	_check("version_pc.json parses", typeof(manifest) == TYPE_DICTIONARY)
-	if typeof(manifest) == TYPE_DICTIONARY:
-		var md: Dictionary = manifest
-		_check("manifest version_code 49", int(md.get("version_code", -1)) == 49)
-		_check("manifest version_name 0.6.10", str(md.get("version_name", "")) == "0.6.10")
-		_check("manifest windows_url follows Pages naming",
-			str(md.get("windows_url", "")).ends_with("forgefall-v0.6.10-windows.zip"))
-		_check("manifest linux_url follows Pages naming",
-			str(md.get("linux_url", "")).ends_with("forgefall-v0.6.10-linux.zip"))
-		_check("manifest changelog non-empty", not str(md.get("changelog", "")).is_empty())
+	if manifest_text.strip_edges().is_empty():
+		print("PCUPD SKIP: updates/version_pc.json not present (publish-flow artefact)")
+	else:
+		var manifest: Variant = JSON.parse_string(manifest_text)
+		_check("version_pc.json parses", typeof(manifest) == TYPE_DICTIONARY)
+		if typeof(manifest) == TYPE_DICTIONARY:
+			var md: Dictionary = manifest
+			_check("manifest version_code 49", int(md.get("version_code", -1)) == 49)
+			_check("manifest version_name 0.6.10", str(md.get("version_name", "")) == "0.6.10")
+			_check("manifest windows_url follows Pages naming",
+				str(md.get("windows_url", "")).ends_with("forgefall-v0.6.10-windows.zip"))
+			_check("manifest linux_url follows Pages naming",
+				str(md.get("linux_url", "")).ends_with("forgefall-v0.6.10-linux.zip"))
+			_check("manifest changelog non-empty", not str(md.get("changelog", "")).is_empty())
+			for os_name in ["Windows", "Linux"]:
+				var parsed: Dictionary = _pc_script.call("parse_manifest", manifest_text.to_utf8_buffer(), os_name)
+				_check("manifest passes the runtime integrity gate on %s" % os_name,
+					bool(parsed["ok"]))
 
 
 func _process(_delta: float) -> bool:
@@ -214,7 +294,7 @@ func _process(_delta: float) -> bool:
 	# --- Version compare via the real callback (newer / equal / older) ---
 	var m_new := _new_pc_manager()
 	m_new.set("state", PC_CHECKING)
-	m_new.call("_on_version_completed", HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), _manifest_body(99, "W", "L"))
+	m_new.call("_on_version_completed", HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(), _manifest_body(99, TEST_HOST + "win.zip", TEST_HOST + "lin.zip"))
 	_check("newer version -> AVAILABLE", int(m_new.get("state")) == PC_AVAILABLE)
 	_check("newer version -> remote code stored", int(m_new.get("remote_version_code")) == 99)
 	var dlg_new: Node = m_new.get("_dialog")
@@ -228,14 +308,14 @@ func _process(_delta: float) -> bool:
 	var m_eq := _new_pc_manager()
 	m_eq.set("state", PC_CHECKING)
 	m_eq.call("_on_version_completed", HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(),
-		_manifest_body(Tuning.FALLBACK_VERSION_CODE, "W", "L"))
+		_manifest_body(Tuning.FALLBACK_VERSION_CODE, TEST_HOST + "win.zip", TEST_HOST + "lin.zip"))
 	_check("equal version -> UP_TO_DATE", int(m_eq.get("state")) == PC_UP_TO_DATE)
 	m_eq.free()
 
 	var m_old := _new_pc_manager()
 	m_old.set("state", PC_CHECKING)
 	m_old.call("_on_version_completed", HTTPRequest.RESULT_SUCCESS, 200, PackedStringArray(),
-		_manifest_body(1, "W", "L"))
+		_manifest_body(1, TEST_HOST + "win.zip", TEST_HOST + "lin.zip"))
 	_check("older version -> UP_TO_DATE", int(m_old.get("state")) == PC_UP_TO_DATE)
 	m_old.free()
 
@@ -292,6 +372,9 @@ func _process(_delta: float) -> bool:
 	print("PCUPD SUMMARY: %d pass, %d fail" % [_pass, _fail])
 	if _fail > 0:
 		printerr("PCUPD: FAILURES PRESENT")
+	# Exit code is the contract: a suite that reports failures must make
+	# the runner (and CI) fail. `return true` alone always exits 0.
+	quit(1 if _fail > 0 else 0)
 	return true  # quit
 
 

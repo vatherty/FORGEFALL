@@ -18,6 +18,31 @@
 # Exit 0 = all checks pass; any FAIL prints and exits 1.
 extends SceneTree
 
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT persist across frames for an action that is
+# also bound to a joypad AXIS (move_forward/back/left/right). Godot clears the
+# API-pressed strength after ~2 frames, so headless movement tests measured
+# 0.00 m/s and failed. InputEventAction through parse_input_event() persists
+# like a real key press and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
 var _fails := 0
 var _frames := 0
 var _captured := ""
@@ -75,7 +100,7 @@ func _check_speech_input_source() -> void:
 		"speech_input handles the async permission result")
 	_check(src.contains("VOICE_UNAVAILABLE_MSG") and src.contains("Voice input isn't available yet"),
 		"speech_input keeps the v0.5.1 voice-unavailable toast text")
-	_check(src.contains("Input.action_press(\"forge_console\""),
+	_check(src.contains("_press(\"forge_console\""),
 		"speech_input fallback still presses forge_console (typed console)")
 	_check(src.contains("func _on_plugin_result(text: String)"),
 		"speech_input has the single onResult handler")

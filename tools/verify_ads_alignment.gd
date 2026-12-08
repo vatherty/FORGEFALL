@@ -74,6 +74,31 @@
 # Sfx autoload does not exist yet at compile time).
 extends SceneTree
 
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT persist across frames for an action that is
+# also bound to a joypad AXIS (move_forward/back/left/right). Godot clears the
+# API-pressed strength after ~2 frames, so headless movement tests measured
+# 0.00 m/s and failed. InputEventAction through parse_input_event() persists
+# like a real key press and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
 const OUT_DIR := "/tmp/ads_verify"
 const PIP_OUT := "/home/hatch/workspace/bugbash-finish/ads-audit/pip"
 const PIP_REFLEX_OUT := "/home/hatch/workspace/bugbash-finish/ads-audit/pip-reflex"
@@ -453,7 +478,7 @@ func _render_case(player: Node, manager: Node, camera: Camera3D, hud: CanvasLaye
 	if weapon == null:
 		return
 	var zoom := float(ArsenalScript.call("ads_zoom", id))
-	Input.action_press("ads")
+	_press("ads")
 	var ok := await _wait_until(func() -> bool: return _ads_settled(player, weapon, camera, zoom), 6000)
 	_check(ok, "%s ADS settles: blend 1 + FOV %.1f (zoom %.2fx)" % [id, camera.fov, zoom])
 	await RenderingServer.frame_post_draw
@@ -498,7 +523,7 @@ func _render_case(player: Node, manager: Node, camera: Camera3D, hud: CanvasLaye
 			_check(_lum(img.get_pixel(6, 6)) < 0.05, "lr8 surround is black (lum %.2f)" % _lum(img.get_pixel(6, 6)))
 			_check(_lum(img.get_pixel(520, 360)) < 0.16, "lr8 reticle line present left of centre (lum %.2f)" % _lum(img.get_pixel(520, 360)))
 			_check(_lum(img.get_pixel(520, 300)) > 0.35, "lr8 aperture off-line shows the world (lum %.2f)" % _lum(img.get_pixel(520, 300)))
-	Input.action_release("ads")
+	_release("ads")
 	var released := await _wait_until(func() -> bool: return float(weapon.call("get_ads_blend")) < 0.05, 4000)
 	_check(released, "%s ADS releases cleanly" % id)
 	if kind == "scope":
@@ -588,7 +613,7 @@ func _check_pip(player: Node, manager: Node, camera: Camera3D, panel: MeshInstan
 	var weapon: Variant = manager.call("current_weapon")
 	if weapon == null:
 		return
-	Input.action_press("ads")
+	_press("ads")
 	var settled := await _wait_until(
 		func() -> bool: return _ads_settled(player, weapon, camera, 3.0), 6000)
 	_check(settled, "br3 PiP case: ADS settles (full-screen 3x zoom intact)")
@@ -601,7 +626,7 @@ func _check_pip(player: Node, manager: Node, camera: Camera3D, panel: MeshInstan
 	var lvp: SubViewport = weapon.call("get_lens_viewport")
 	_check(lvp != null, "br3 PiP: lens viewport exists")
 	if lvp == null:
-		Input.action_release("ads")
+		_release("ads")
 		return
 	var lcam := lvp.get_child(0) as Camera3D
 	_check(lcam != null and absf(lcam.fov - camera.fov / 1.5) < 0.6,
@@ -621,7 +646,7 @@ func _check_pip(player: Node, manager: Node, camera: Camera3D, panel: MeshInstan
 	var disc: MeshInstance3D = weapon.call("get_lens_screen")
 	_check(disc != null, "br3 PiP: lens screen bound in the rendered case")
 	if disc == null:
-		Input.action_release("ads")
+		_release("ads")
 		return
 	var rect := _project_rect(camera, disc)
 	var row := int((rect.position.y + rect.end.y) * 0.5) - 10
@@ -656,7 +681,7 @@ func _check_pip(player: Node, manager: Node, camera: Camera3D, panel: MeshInstan
 	mat.set_shader_parameter("eye_offset", Vector2.ZERO)
 	weapon.set_process(true)
 	# Hip: lens stands down — viewport not updating, shader back to glass.
-	Input.action_release("ads")
+	_release("ads")
 	var released := await _wait_until(
 		func() -> bool: return float(weapon.call("get_ads_blend")) < 0.05, 4000)
 	_check(released, "br3 PiP case: ADS releases")
@@ -721,7 +746,7 @@ func _pip_reflex_case(player: Node, manager: Node, camera: Camera3D, id: String)
 	var weapon: Variant = manager.call("current_weapon")
 	if weapon == null:
 		return
-	Input.action_press("ads")
+	_press("ads")
 	var settled := await _wait_until(
 		func() -> bool: return _ads_settled(player, weapon, camera, 1.15), 6000)
 	_check(settled, "%s reflex PiP case: ADS settles (full-screen reflex zoom intact)" % id)
@@ -734,7 +759,7 @@ func _pip_reflex_case(player: Node, manager: Node, camera: Camera3D, id: String)
 	var lvp: SubViewport = weapon.call("get_lens_viewport")
 	_check(lvp != null, "%s reflex PiP: lens viewport exists" % id)
 	if lvp == null:
-		Input.action_release("ads")
+		_release("ads")
 		return
 	_check(lvp.size == Vector2i(1024, 1024),
 		"%s reflex PiP: lens viewport at the reflex size (%s)" % [id, lvp.size])
@@ -759,7 +784,7 @@ func _pip_reflex_case(player: Node, manager: Node, camera: Camera3D, id: String)
 	var disc: MeshInstance3D = weapon.call("get_lens_screen")
 	_check(disc != null, "%s reflex PiP: lens screen bound in the rendered case" % id)
 	if disc == null:
-		Input.action_release("ads")
+		_release("ads")
 		return
 	var rect := _project_rect(camera, disc)
 	# Registration is read on the HORIZONTAL period: the window is
@@ -817,7 +842,7 @@ func _pip_reflex_case(player: Node, manager: Node, camera: Camera3D, id: String)
 	mat.set_shader_parameter("eye_offset", Vector2.ZERO)
 	weapon.set_process(true)
 	# Hip: lens stands down — viewport not updating, shader back to glass.
-	Input.action_release("ads")
+	_release("ads")
 	var released := await _wait_until(
 		func() -> bool: return float(weapon.call("get_ads_blend")) < 0.05, 4000)
 	_check(released, "%s reflex PiP case: ADS releases" % id)

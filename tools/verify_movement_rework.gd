@@ -22,6 +22,31 @@
 # Exit 0 = all checks pass; any FAIL prints and exits 1.
 extends SceneTree
 
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT persist across frames for an action that is
+# also bound to a joypad AXIS (move_forward/back/left/right). Godot clears the
+# API-pressed strength after ~2 frames, so headless movement tests measured
+# 0.00 m/s and failed. InputEventAction through parse_input_event() persists
+# like a real key press and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
 var _fails := 0
 var _passes := 0
 var _phase := 0
@@ -70,7 +95,7 @@ func _release_all() -> void:
 	for a in ["move_forward", "move_back", "move_left", "move_right",
 			"sprint", "crouch", "jump", "ads", "grapple",
 			"portal_blue", "portal_orange"]:
-		Input.action_release(a)
+		_release(a)
 
 
 func _hspeed() -> float:
@@ -183,7 +208,7 @@ func _process(delta: float) -> bool:
 				_phase_fired = true
 				_release_all()
 				_reset_player(Vector3(-1.0, 2.0, 0.0), Vector3(7.0, 0.0, 0.0), -PI / 2.0)
-				Input.action_press("move_forward", 1.0)
+				_press("move_forward")
 			if _player.get("_wallrunning") == true:
 				_check(true, "aimed-at-wall + speed attaches (head-on, forward ray)")
 				_release_all()
@@ -200,7 +225,7 @@ func _process(delta: float) -> bool:
 				_phase_fired = true
 				_release_all()
 				_reset_player(Vector3(0.0, 2.0, 5.0), Vector3(0.0, 0.0, -7.0), 0.0)
-				Input.action_press("move_forward", 1.0)
+				_press("move_forward")
 			if _player.get("_wallrunning") == true:
 				_check(true, "parallel + speed attaches (looking along the wall, not at it)")
 				_release_all()
@@ -234,10 +259,10 @@ func _process(delta: float) -> bool:
 				_wj_tap = false
 				_release_all()
 				_reset_player(Vector3(0.0, 2.0, 5.0), Vector3(0.0, 0.0, -8.0), 0.0)
-				Input.action_press("move_forward", 1.0)
+				_press("move_forward")
 			elif _wj_state == 1:
 				if _player.get("_wallrunning") == true:
-					Input.action_press("jump", 1.0)
+					_press("jump")
 					_wj_state = 2
 				elif _phase_time > 2.0:
 					_check(false, "wall-jump HOLD: wall-run attached within 2 s")
@@ -272,10 +297,10 @@ func _process(delta: float) -> bool:
 				_wj_tap = true
 				_release_all()
 				_reset_player(Vector3(0.0, 2.0, 5.0), Vector3(0.0, 0.0, -8.0), 0.0)
-				Input.action_press("move_forward", 1.0)
+				_press("move_forward")
 			elif _wj_state == 1:
 				if _player.get("_wallrunning") == true:
-					Input.action_press("jump", 1.0)
+					_press("jump")
 					_wj_state = 2
 				elif _phase_time > 2.0:
 					_check(false, "wall-jump TAP: wall-run attached within 2 s")
@@ -285,7 +310,7 @@ func _process(delta: float) -> bool:
 			elif _wj_state == 2:
 				# Release on the frame AFTER the press: the cut fires in
 				# _update_jump when it sees the release while still rising.
-				Input.action_release("jump")
+				_release("jump")
 				if _player.get("_wallrunning") == false:
 					_wj_y0 = _player.position.y
 					_wj_max_y = _wj_y0
@@ -316,7 +341,7 @@ func _process(delta: float) -> bool:
 				_reset_player(Vector3(0.0, 2.0, 30.0), Vector3.ZERO, 0.0)
 			elif _gj_state == 1:
 				if bool(_player.call("is_on_floor")):
-					Input.action_press("jump", 1.0)
+					_press("jump")
 					_gj_state = 2
 				elif _phase_time > 2.0:
 					_check(false, "ground-jump control: landed within 2 s")
@@ -326,7 +351,7 @@ func _process(delta: float) -> bool:
 			elif _gj_state == 2:
 				# Tap run: release next frame. Hold run: keep held.
 				if _gj_tap:
-					Input.action_release("jump")
+					_release("jump")
 				if not bool(_player.call("is_on_floor")):
 					_gj_y0 = _player.position.y
 					_gj_max_y = _gj_y0
@@ -358,7 +383,7 @@ func _process(delta: float) -> bool:
 			elif _gj_state == 4:
 				# Hold run setup: grounded, then press + HOLD jump.
 				if bool(_player.call("is_on_floor")):
-					Input.action_press("jump", 1.0)
+					_press("jump")
 					_gj_state = 2
 				elif _phase_time > 4.0:
 					_check(false, "ground-jump HOLD: landed within 4 s")
@@ -436,18 +461,18 @@ func _process(delta: float) -> bool:
 				_release_all()
 				_reset_player(Vector3(0.0, 2.0, 0.0), Vector3.ZERO, -PI / 2.0)
 				_player.call("set_traversal_tool", "jetpack")
-				Input.action_press("grapple", 1.0)
+				_press("grapple")
 				_player.call("_update_grapple_input")
 				_check(_player.get("grapple").get("_active") == false,
 					"grapple input ignored while jetpack is the selected tool")
-				Input.action_release("grapple")
+				_release("grapple")
 				_player.call("set_traversal_tool", "grapple")
-				Input.action_press("grapple", 1.0)
+				_press("grapple")
 				_player.call("_update_grapple_input")
 				_check(_player.get("grapple").get("_active") == true,
 					"grapple fires when grapple is the selected tool")
 				_player.get("grapple").call("release")
-				Input.action_release("grapple")
+				_release("grapple")
 			_phase = 13
 		13:
 			# PORTAL INPUT GATING: with grapple selected, portal input
@@ -457,15 +482,15 @@ func _process(delta: float) -> bool:
 				_release_all()
 				_reset_player(Vector3(0.0, 2.0, 0.0), Vector3.ZERO, -PI / 2.0)
 				_player.call("set_traversal_tool", "grapple")
-				Input.action_press("portal_blue", 1.0)
+				_press("portal_blue")
 			if _phase_time < 0.25:
 				return false
 			var emitter: Node = _player.get_node("PortalEmitter")
 			_check(emitter.get("_blue").get("is_active") == false,
 				"portal input ignored while grapple is the selected tool")
-			Input.action_release("portal_blue")
+			_release("portal_blue")
 			_player.call("set_traversal_tool", "portal")
-			Input.action_press("portal_blue", 1.0)
+			_press("portal_blue")
 			_phase = 14
 		14:
 			if _phase_time < 0.25:
@@ -474,7 +499,7 @@ func _process(delta: float) -> bool:
 			_check(emitter.get("_blue").get("is_active") == true,
 				"portal fires when portal is the selected tool")
 			emitter.call("clear_portals")
-			Input.action_release("portal_blue")
+			_release("portal_blue")
 			_player.call("set_traversal_tool", "grapple")
 			_phase = 15
 		15:
@@ -484,7 +509,7 @@ func _process(delta: float) -> bool:
 				_release_all()
 				_reset_player(Vector3(0.0, 5.0, 0.0), Vector3(0.0, -2.0, 0.0), 0.0)
 				_player.call("set_traversal_tool", "jetpack")
-				Input.action_press("jump", 1.0)
+				_press("jump")
 			if _phase_time < 0.6:
 				return false
 			_check(_player.velocity.y > 2.0,
@@ -493,7 +518,7 @@ func _process(delta: float) -> bool:
 				"jetpack burns fuel while thrusting (frac %.2f < 0.9)" % _player.call("get_jetpack_fuel_frac"))
 			_check(_player.call("is_jetpack_thrusting") == true,
 				"jetpack reports thrusting while the burn runs")
-			Input.action_release("jump")
+			_release("jump")
 			_phase = 16
 		16:
 			# JETPACK WRONG-TOOL CONTROL: jump held with grapple selected
@@ -504,14 +529,14 @@ func _process(delta: float) -> bool:
 				_reset_player(Vector3(0.0, 5.0, 0.0), Vector3.ZERO, 0.0)
 				_player.call("set_traversal_tool", "grapple")
 				_jp_fuel0 = _player.call("get_jetpack_fuel_frac")
-				Input.action_press("jump", 1.0)
+				_press("jump")
 			if _phase_time < 0.4:
 				return false
 			_check(_player.velocity.y < -2.0,
 				"no jetpack thrust under another tool (vy %.2f, still falling)" % _player.velocity.y)
 			_check(absf(_player.call("get_jetpack_fuel_frac") - _jp_fuel0) < 0.01,
 				"no fuel burn under another tool (frac %.2f unchanged)" % _player.call("get_jetpack_fuel_frac"))
-			Input.action_release("jump")
+			_release("jump")
 			_phase = 17
 		17:
 			# JETPACK MAX-BURN LATCH: full tank + jump held past
@@ -523,7 +548,7 @@ func _process(delta: float) -> bool:
 				_reset_player(Vector3(0.0, 8.0, 0.0), Vector3.ZERO, 0.0)
 				_player.call("set_traversal_tool", "jetpack")
 				_player.set("_jetpack_fuel", 100.0)
-				Input.action_press("jump", 1.0)
+				_press("jump")
 			if _phase_time < 3.2:
 				return false
 			_check(_player.call("is_jetpack_thrusting") == false,
@@ -532,14 +557,14 @@ func _process(delta: float) -> bool:
 				"latched jetpack falls again while jump is still held (vy %.2f)" % _player.velocity.y)
 			_check(_player.get("_jetpack_latched") == true,
 				"jetpack latched flag is set at max burn")
-			Input.action_release("jump")
+			_release("jump")
 			_phase = 18
 		18:
 			if _phase_time < 0.2:
 				return false
 			_check(_player.get("_jetpack_latched") == false,
 				"releasing jump clears the max-burn latch")
-			Input.action_release("jump")
+			_release("jump")
 			_phase = 19
 		19:
 			# JETPACK REGEN: grounded, fuel climbs back.
@@ -579,7 +604,6 @@ func _process(delta: float) -> bool:
 
 func _check_constants() -> void:
 	var p := _cmap("res://scripts/player/player.gd")
-	var t := _cmap("res://scripts/core/tuning.gd")
 	_check(is_equal_approx(float(p.get("WALLRUN_MIN_SPEED", -1.0)), float(p.get("WALK_SPEED", -2.0))),
 		"WALLRUN_MIN_SPEED (%.2f) == WALK_SPEED (%.2f): full walking speed" % [float(p.get("WALLRUN_MIN_SPEED", -1.0)), float(p.get("WALK_SPEED", -2.0))])
 	_check(is_equal_approx(float(p.get("WALLRUN_ENTRY_BOOST", 0.0)), 1.5),
@@ -599,8 +623,5 @@ func _check_constants() -> void:
 	var tools: Array = p.get("TRAVERSAL_TOOLS", [])
 	_check(tools.has("grapple") and tools.has("jetpack") and tools.has("portal") and tools.has("none"),
 		"TRAVERSAL_TOOLS lists grapple / jetpack / portal / none")
-	# Tuning mirror (warn-level: live values live in player.gd).
-	_check(is_equal_approx(float(t.get("PLAYER_WALLRUN_MIN_SPEED", -1.0)), float(p.get("WALLRUN_MIN_SPEED", -2.0))),
-		"Tuning mirrors WALLRUN_MIN_SPEED (%.2f)" % float(t.get("PLAYER_WALLRUN_MIN_SPEED", -1.0)))
-	_check(is_equal_approx(float(t.get("PLAYER_JETPACK_FUEL_MAX", -1.0)), float(p.get("JETPACK_FUEL_MAX", -2.0))),
-		"Tuning mirrors JETPACK_FUEL_MAX (%.1f)" % float(t.get("PLAYER_JETPACK_FUEL_MAX", -1.0)))
+	# Tuning no longer mirrors per-system values (tuning.gd's header): the
+	# live constant in player.gd is the only one, so nothing to cross-check.

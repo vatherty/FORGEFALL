@@ -59,9 +59,11 @@ extends RefCounted
 class_name PlayerClasses
 
 const DnDTypes := preload("res://scripts/data/dnd_types.gd")
+const SaveFile := preload("res://scripts/core/save_file.gd")
 
 ## Save file for the active class (restored on spawn).
 const SAVE_PATH := "user://player_class.json"
+const SAVE_VERSION := 1
 ## Default class for a fresh save.
 const DEFAULT_CLASS := "fighter"
 
@@ -219,14 +221,34 @@ static func get_definition(class_id: String) -> Dictionary:
 ## One kit modifier for a class (DEFAULT_MODS when the class doesn't
 ## list it, `default` when even the key is unknown).
 static func get_mod(class_id: String, key: String, default: Variant = 1.0) -> Variant:
+	var merged: Dictionary = _merged_mods(class_id)
+	if merged.has(key):
+		return merged[key]
+	return default
+
+
+## Merged kit for a class (DEFAULT_MODS + the class overrides), cached.
+## player.gd calls get_mod several times per frame; rebuilding an 18-key
+## dictionary (with str() conversions) on every call was the hot path.
+static var _merged_cache: Dictionary = {}
+
+
+static func _merged_mods(class_id: String) -> Dictionary:
+	if _merged_cache.has(class_id):
+		return _merged_cache[class_id]
 	var merged := DEFAULT_MODS.duplicate()
 	if is_valid_class(class_id):
 		var mods: Dictionary = (CLASSES[str(class_id)] as Dictionary).get("mods", {})
 		for k in mods:
 			merged[str(k)] = mods[k]
-	if merged.has(key):
-		return merged[key]
-	return default
+	_merged_cache[class_id] = merged
+	return merged
+
+
+## Drop the merged-kit cache (called on class load/save; the class table
+## itself is constant, so this only matters for hot-reloaded data).
+static func invalidate_mod_cache() -> void:
+	_merged_cache.clear()
 
 
 ## Raw ability bonuses for a class (e.g. {"str": 2, "con": 2} —
@@ -337,21 +359,38 @@ static func effective_ability_scores(base_block: Dictionary, class_id: String) -
 static func save_class(class_id: String) -> void:
 	if not is_valid_class(class_id):
 		return
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string(JSON.stringify({"class_id": str(class_id)}))
+	invalidate_mod_cache()
+	SaveFile.write_json(SAVE_PATH, {
+		"version": SAVE_VERSION,
+		"class_id": str(class_id),
+	})
 
 
 ## Reads the saved class; DEFAULT_CLASS when missing / malformed /
-## unknown (a bad save can never break spawn).
+## unknown (a bad save can never break spawn). Warns (without discarding
+## the known field) when the save comes from a newer build.
 static func load_saved_class() -> String:
-	if not FileAccess.file_exists(SAVE_PATH):
+	invalidate_mod_cache()
+	var data: Dictionary = SaveFile.read_json(SAVE_PATH)
+	if data.is_empty():
 		return DEFAULT_CLASS
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
-		return DEFAULT_CLASS
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	if parsed is Dictionary and is_valid_class(str((parsed as Dictionary).get("class_id", ""))):
-		return str((parsed as Dictionary).get("class_id", ""))
+	var stored_version := int(data.get("version", 0))
+	if stored_version > SAVE_VERSION:
+		push_warning("PlayerClasses: save version %d is newer than this build (%d) — reading the known field." % [stored_version, SAVE_VERSION])
+	else:
+		data = _migrate(data, stored_version)
+	if is_valid_class(str(data.get("class_id", ""))):
+		return str(data.get("class_id", ""))
 	return DEFAULT_CLASS
+
+
+## Explicit migration switch. v0 = pre-version saves ({"class_id": ...}).
+static func _migrate(data: Dictionary, from_version: int) -> Dictionary:
+	match from_version:
+		0:
+			pass
+		1:
+			pass
+		_:
+			pass
+	return data

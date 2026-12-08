@@ -17,16 +17,26 @@
 //
 // Per-family behaviour is all uniforms, set by Arsenal at build time:
 //   sample_rect    — centre.xy + size.zw of the lens-texture region
-//     the aperture displays. ACOG: the full frame (0.5, 0.5, 1, 1) —
-//     its camera runs at main_fov / 1.5, so the full frame IS the
-//     extra zoom. Reflex: a small centre crop fed per frame by
-//     WeaponBase (its camera runs at main_fov exactly — Colin's
-//     no-zoom pin — and the crop is the screen's own angular footprint,
-//     so the picture registers 1:1 with the world around the housing:
+//     the aperture displays. ACOG: its angular crop of the lens
+//     frame (camera at main_fov / 1.5), shrunk by the 1.5 extra
+//     zoom so the displayed picture magnifies 1.5x over the main
+//     view (BB-1e — the old full-frame sample minified it).
+//     Reflex: a small centre crop fed per frame by WeaponBase (its
+//     camera runs at main_fov exactly — Colin's no-zoom pin — and
+//     the crop is the screen's own angular footprint, so the
+//     picture registers 1:1 with the world around the housing:
 //     no magnification, pure parallax).
+//   glass_alpha    — hip-glass opacity (0.20 default; the ACOG
+//     sets 0.10 with a darker glass_tint — its big window read as
+//     a white translucent layer, Colin's report).
+//   coating_strength — the "breath of lens coating" mix laid over
+//     the ADS picture (0.15 default, the reflex look; the ACOG sets
+//     0.0 — Colin: the filter over the scope picture comes OFF, the
+//     glass reads clear).
 //   reticle_style  — 0 = fine cross + centre dot (ACOG),
 //     1 = dot only (reflex — a classic red dot).
-//   aperture_shape — 0 = circle (ACOG), 1 = rounded rect (reflex).
+//   aperture_shape — 0 = circle, 1 = rect (reflex: rounded corners;
+//     ACOG: corner_radius 0 — a SQUARE aperture, Colin's voxel pin).
 //   aperture_aspect — aperture width / height (reticle metrics are
 //     computed in height-normalised space so shapes stay round).
 //   corner_radius  — rounded-rect corner radius (height units).
@@ -43,11 +53,13 @@ render_mode unshaded, cull_disabled, depth_draw_never;
 
 uniform sampler2D lens_tex;
 uniform float pip_strength : hint_range(0.0, 1.0) = 0.0;
+uniform float glass_alpha = 0.20;
 uniform vec2 eye_offset = vec2(0.0);
 uniform vec4 glass_tint : source_color = vec4(0.55, 0.62, 0.70, 1.0);
 uniform vec4 reticle_color : source_color = vec4(1.0, 0.10, 0.08, 1.0);
 uniform vec4 sample_rect = vec4(0.5, 0.5, 1.0, 1.0);
 uniform int reticle_style = 0;
+uniform float coating_strength = 0.15;
 uniform int aperture_shape = 0;
 uniform float aperture_aspect = 1.0;
 uniform float corner_radius = 0.0;
@@ -84,8 +96,9 @@ void fragment() {
 	// Scope shadow: edges close in as the eye drifts off the axis.
 	float mis = clamp(length(eye_offset) * 5.0, 0.0, 1.0);
 	img *= 1.0 - mis * shadow_strength * smoothstep(0.30, 1.0, edge01);
-	// A breath of the lens coating over the picture.
-	img = mix(img, img * glass_tint.rgb * 1.7, 0.15);
+	// A breath of the lens coating over the picture (per-family:
+	// the ACOG runs coating_strength 0 — no film over its picture).
+	img = mix(img, img * glass_tint.rgb * 1.7, coating_strength);
 	// Reticle, fixed in lens space, fades in with the picture.
 	float ret = 0.0;
 	if (reticle_style == 0) {
@@ -99,5 +112,5 @@ void fragment() {
 	ret *= pip_strength;
 	img = mix(img, reticle_color.rgb, ret);
 	ALBEDO = mix(glass_tint.rgb, img, pip_strength);
-	ALPHA = mix(0.20, 1.0, pip_strength);
+	ALPHA = mix(glass_alpha, 1.0, pip_strength);
 }

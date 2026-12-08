@@ -40,9 +40,17 @@
 #
 # ANTI-CHEAT (host-authoritative, enforced in code, verified headlessly):
 #   - Damage/score/kills exist ONLY in the host's tables. Clients send
-#     REQUEST RPCs; the host clamps amount (0..MAX_DAMAGE_PER_HIT),
-#     rejects self-damage, unknown peers, and >MAX_DAMAGE_REQUESTS_PER_SEC
-#     per peer, then broadcasts the result.
+#     REQUEST RPCs carrying victim + hit position + headshot + weapon id;
+#     the client-supplied AMOUNT IS IGNORED. The host resolves the weapon
+#     against Arsenal's server-side stats table (falloff disabled: the
+#     weapon's base damage, x its headshot multiplier), clamps the result
+#     to MAX_DAMAGE_PER_HIT, rejects self-damage, dead/absent peers,
+#     friends, non-finite vectors, and >MAX_DAMAGE_REQUESTS_PER_SEC per
+#     peer, then broadcasts the result. An unresolvable weapon id falls
+#     back to UNRESOLVED_WEAPON_DAMAGE (never the client's number, never
+#     dropped), so a forged id cannot buy damage.
+#   - Friendly fire is off explicitly: when a NetMatch is present and
+#     reports both peers on the same team, the host rejects the damage.
 #   - Broadcast RPCs (_rpc_damage_applied, _rpc_score_update,
 #     _rpc_player_respawned, _rpc_sync_players) are ACCEPTED ONLY when the
 #     sender is the host (id 1). The host applies its own broadcasts via a
@@ -85,10 +93,26 @@ const MAX_PLAYERS := 8
 const MAX_NAME_LENGTH := 24
 const MAX_HP := 100.0
 const MAX_DAMAGE_PER_HIT := 200.0
-const MAX_DAMAGE_REQUESTS_PER_SEC := 30
+## ~15 requests/sec is the ceiling of the fastest weapon (850 RPM = 14.2/s);
+## a burst of legitimate hits still fits, a 6k-DPS spam stream does not.
+const MAX_DAMAGE_REQUESTS_PER_SEC := 15
+## Fire-rate enforcement (token bucket, per attacker). The host allows at
+## most the reported weapon's real shots/second x pellets, plus this
+## jitter allowance, so a client cannot claim the sniper id and fire it at
+## SMG speed: the sniper's own RPM becomes the ceiling. Together with
+## host-derived damage this bounds DPS to the legitimate weapon envelope.
+const SHOT_BUCKET_JITTER := 0.50
+## State is sent at 20 Hz by NetworkPlayer; allow headroom for jitter.
+const MAX_STATE_REQUESTS_PER_SEC := 30
 const KILL_SCORE := 100
 const HEADSHOT_KILL_SCORE := 150
 const MAX_FORGE_REQUESTS_PER_SEC := 10
+## Safe per-hit damage when the reported weapon id cannot be resolved.
+## Deliberately small and headshot-scaled from this base — never the
+## client's claimed amount, and never a dropped hit.
+const UNRESOLVED_WEAPON_DAMAGE := 40.0
+const FALLBACK_HEADSHOT_MULT := 2.0
+const MAX_WEAPON_ID_LENGTH := 64
 
 var is_host: bool = false
 var local_id: int = 0
@@ -111,6 +135,14 @@ var _signals_connected: bool = false
 var _state_seq: int = 0
 var _last_state_seq: Dictionary = {}
 var _damage_request_times: Dictionary = {}
+## peer_id -> {"tokens": float, "last_msec": int}; see _consume_shot_token.
+var _shot_buckets: Dictionary = {}
+# Per-peer state-packet timestamps (item 9: ~30/s throttle).
+var _state_request_times: Dictionary = {}
+# Server-side weapon table cache (Arsenal.get_stats, runtime-loaded so
+# the autoload never drags weapon_base.gd into startup compilation).
+var _arsenal_script: GDScript = null
+var _weapon_stats_cache: Dictionary = {}
 # Forge sync (Worker C): NetForgeSync node (child "NetForgeSync"), owned
 # here so its _process polling runs whenever the autoload is in the tree.
 # Created lazily via _ensure_forge_sync() — never null after first use.
@@ -179,7 +211,7 @@ func _on_forge_local_place(entry: Dictionary, _node: Node) -> void:
 	else:
 		rpc_id(1, "_rpc_forge_request_place",
 			entry.get("spec", {}), entry.get("pos", Vector3.ZERO),
-			entry.get("rot", Vector3.ZERO))
+			entry.get("rot", Vector3.ZERO), int(entry.get("ref", 0)))
 
 
 ## Polling detected a host-side destruction (fracture / undo / TTL).
@@ -218,7 +250,7 @@ func forge_notify_placed(node: Node, spec: Dictionary) -> Dictionary:
 	else:
 		rpc_id(1, "_rpc_forge_request_place",
 			entry.get("spec", {}), entry.get("pos", Vector3.ZERO),
-			entry.get("rot", Vector3.ZERO))
+			entry.get("rot", Vector3.ZERO), int(entry.get("ref", 0)))
 	return entry
 
 
@@ -325,10 +357,21 @@ func leave() -> void:
 	players.clear()
 	_auth_hp.clear()
 	hp_mirror.clear()
+	# Detach every puppet from the scene tree, not just the registry:
+	# clearing the dictionary alone left live (collidable) nodes behind
+	# after leaving a match. The caller still owns / frees the nodes.
+	for pid in _puppets.keys():
+		var puppet: Variant = _puppets[pid]
+		if puppet is Node and is_instance_valid(puppet):
+			var parent := (puppet as Node).get_parent()
+			if parent != null and (puppet as Node).is_inside_tree():
+				parent.remove_child(puppet)
 	_puppets.clear()
 	_local_player = null
 	_last_state_seq.clear()
 	_damage_request_times.clear()
+	_shot_buckets.clear()
+	_state_request_times.clear()
 	_forge_request_times.clear()
 	if forge_sync != null and is_instance_valid(forge_sync):
 		forge_sync.call("clear")
@@ -468,15 +511,24 @@ func send_state(state: Dictionary) -> void:
 
 func _host_apply_damage(attacker_id: int, victim_id: int, amount: float,
 		_hit_position: Vector3, is_headshot: bool, _weapon_id: String) -> void:
-	# Preconditions already validated by _rpc_request_damage / local call.
-	# The attacker == victim rejection is repeated here (defense in depth:
-	# the local host path bypasses the RPC handler's check).
+	# Preconditions are repeated here because the local host path calls
+	# this directly, bypassing `_rpc_request_damage`'s validation.
 	if attacker_id == victim_id:
 		return
-	if not _auth_hp.has(victim_id):
+	# Never index `players` for an unknown peer (a stale/forged id used to
+	# crash the kill-credit block below).
+	if not players.has(attacker_id) or not players.has(victim_id):
 		return
+	if not _auth_hp.has(attacker_id) or not _auth_hp.has(victim_id):
+		return
+	if float(_auth_hp[attacker_id]) <= 0.0:
+		return  # A dead attacker cannot deal damage.
 	if float(_auth_hp[victim_id]) <= 0.0:
 		return  # Already dead: damage must not re-fire the kill block.
+	# EXPLICIT friendly-fire rejection (not accidental): only when the match
+	# layer actually knows both teams. Without team data we allow the hit.
+	if _is_friendly_fire(attacker_id, victim_id):
+		return
 	if not is_finite(amount):
 		amount = 0.0
 	amount = clampf(amount, 0.0, MAX_DAMAGE_PER_HIT)
@@ -544,6 +596,155 @@ func _broadcast_player_sync() -> void:
 	rpc("_rpc_sync_players", players.duplicate(true))
 
 
+# --- server-side match probing (duck-typed; NetManager stays standalone) ----
+
+## The live NetMatch, if any: /root-owned (tests) or Main's child (game).
+## Duck-typed so NetManager retains no hard dependency on the match layer.
+func _find_net_match() -> Node:
+	var direct := get_node_or_null("/root/NetMatch")
+	if direct != null:
+		return direct
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var scene := tree.current_scene
+	if scene == null:
+		return null
+	return scene.get_node_or_null("NetMatch")
+
+
+## Friendly fire is OFF when the match layer reports BOTH peers on the
+## same team. No match / no team info -> allow (standalone deathmatch or
+## a pre-match damage path must keep working).
+func _is_friendly_fire(attacker_id: int, victim_id: int) -> bool:
+	var match_node := _find_net_match()
+	if match_node == null or not match_node.has_method("get_player_info"):
+		return false
+	var a: Variant = match_node.call("get_player_info", attacker_id)
+	var v: Variant = match_node.call("get_player_info", victim_id)
+	if not (a is Dictionary) or not (v is Dictionary):
+		return false
+	var ad: Dictionary = a
+	var vd: Dictionary = v
+	if not ad.has("team") or not vd.has("team"):
+		return false
+	return int(ad["team"]) == int(vd["team"])
+
+
+# --- weapon stats (host-side only) ------------------------------------------
+
+## Read-only Arsenal lookup. Runtime-loaded on purpose: this file is the
+## NetManager autoload, and a bare `Arsenal` reference would drag the
+## weapon scripts into autoload compile time (see NetMatch for the same
+## pattern). Cached per weapon id; unknown ids cache {}.
+func _weapon_stats(weapon_id: String) -> Dictionary:
+	if weapon_id.is_empty():
+		return {}
+	if _weapon_stats_cache.has(weapon_id):
+		return _weapon_stats_cache[weapon_id]
+	if _arsenal_script == null and ResourceLoader.exists("res://scripts/weapons/arsenal.gd"):
+		_arsenal_script = load("res://scripts/weapons/arsenal.gd") as GDScript
+	var stats: Dictionary = {}
+	if _arsenal_script != null and _arsenal_script.has_method("get_stats"):
+		var res: Variant = _arsenal_script.call("get_stats", weapon_id)
+		if res is Dictionary:
+			stats = res
+	if _weapon_stats_cache.size() >= 256:
+		_weapon_stats_cache.clear()  # bounded: hostile ids cannot grow it forever
+	_weapon_stats_cache[weapon_id] = stats
+	return stats
+
+
+func _sanitize_weapon_id(raw: String) -> String:
+	var wid := raw.strip_edges()
+	if wid.length() > MAX_WEAPON_ID_LENGTH:
+		return ""  # absurd id -> unresolved fallback, never trusted/cached
+	return wid
+
+
+## Damage the host itself computes for a client hit. Falloff is disabled
+## (full base damage = the maximum a legitimate shot could deal; the
+## client's distance is not trusted). Headshot multiplier comes from the
+## weapon stats. Always clamped to MAX_DAMAGE_PER_HIT.
+## Unresolvable weapon -> UNRESOLVED_WEAPON_DAMAGE (never the client's
+## claimed number, and the hit is not dropped).
+func _derive_weapon_damage(weapon_id: String, is_headshot: bool) -> float:
+	var stats := _weapon_stats(weapon_id)
+	var base := UNRESOLVED_WEAPON_DAMAGE
+	var hs_mult := FALLBACK_HEADSHOT_MULT
+	if not stats.is_empty():
+		var raw_base: Variant = stats.get("damage", UNRESOLVED_WEAPON_DAMAGE)
+		if raw_base is int or raw_base is float:
+			var b := float(raw_base)
+			if is_finite(b) and b > 0.0:
+				base = b
+		var raw_hs: Variant = stats.get("headshot_mult", FALLBACK_HEADSHOT_MULT)
+		if raw_hs is int or raw_hs is float:
+			var h := float(raw_hs)
+			if is_finite(h) and h >= 1.0 and h <= 8.0:
+				hs_mult = h
+	var dmg := base * (hs_mult if is_headshot else 1.0)
+	if not is_finite(dmg) or dmg <= 0.0:
+		dmg = UNRESOLVED_WEAPON_DAMAGE
+	return clampf(dmg, 0.0, MAX_DAMAGE_PER_HIT)
+
+
+# --- late-join match state (item 11) ---------------------------------------
+
+## Host: after a peer joins, hand EVERYONE the live match config + team
+## assignment (the joiner gets a begin-snapshot, existing clients spawn
+## the joiner's puppet). No active match -> no RPC is sent.
+func _offer_match_state(joiner_id: int) -> void:
+	if not is_host:
+		return
+	var match_node := _find_net_match()
+	if match_node == null or not match_node.has_method("get_match_state"):
+		return
+	if not bool(match_node.get("match_active")):
+		return
+	if match_node.has_method("add_late_joiner"):
+		match_node.call("add_late_joiner", joiner_id, get_player_name(joiner_id))
+	if not match_node.has_method("get_player_info"):
+		return
+	var teams: Dictionary = {}
+	for peer_id in players.keys():
+		var info: Variant = match_node.call("get_player_info", int(peer_id))
+		if info is Dictionary and (info as Dictionary).has("team"):
+			teams[int(peer_id)] = int((info as Dictionary)["team"])
+	if teams.is_empty():
+		return
+	var scores: Array = [0, 0]
+	if match_node.has_method("get_team_scores"):
+		var s: Variant = match_node.call("get_team_scores")
+		if s is Array and (s as Array).size() >= 2:
+			scores = [int((s as Array)[0]), int((s as Array)[1])]
+	var state := {
+		"match_active": true,
+		"mode": str(match_node.get("match_mode")),
+		"score_limit": int(match_node.get("score_limit")),
+		"teams": teams,
+		"score": scores,
+	}
+	rpc("_rpc_match_state", state)
+
+
+## Host -> clients: current match snapshot for a late joiner. Clients
+## ignore it when there is no match node; NetMatch ignores it when its
+## own match is already running (it only adds the missing peers).
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_match_state(state: Dictionary) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return  # Only the host may describe the match.
+	if is_host:
+		return
+	if not bool(state.get("match_active", false)):
+		return
+	var match_node := _find_net_match()
+	if match_node == null or not match_node.has_method("apply_match_state"):
+		return
+	match_node.call("apply_match_state", state)
+
+
 # --- connection callbacks -------------------------------------------------
 
 func _on_peer_connected(peer_id: int) -> void:
@@ -556,6 +757,10 @@ func _on_peer_connected(peer_id: int) -> void:
 	hp_mirror[peer_id] = MAX_HP
 	player_joined.emit(peer_id, str(players[peer_id]["name"]))
 	_broadcast_player_sync()
+	# Late join: hand the new peer the live match config + team assignment
+	# (NetMatch adds them to its roster/puppets and clients add the new
+	# puppet). No match -> the NetMatch probe is absent and this is a no-op.
+	_offer_match_state(peer_id)
 	# Late join: send the current placed-structure list to the joiner.
 	# A snapshot sent at lobby join may arrive before the client's map
 	# loads; the client re-requests via forge_request_resync() after map
@@ -572,6 +777,8 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		_puppets.erase(peer_id)
 		_last_state_seq.erase(peer_id)
 		_damage_request_times.erase(peer_id)
+		_shot_buckets.erase(peer_id)
+		_state_request_times.erase(peer_id)
 		player_left.emit(peer_id)
 		_broadcast_player_sync()
 	else:
@@ -637,6 +844,32 @@ func _apply_respawn_mirror(peer_id: int, spawn_pos: Vector3) -> void:
 	if puppet != null and puppet.has_method("apply_respawn"):
 		puppet.apply_respawn(spawn_pos)
 
+
+# --- wire-value helpers ---------------------------------------------------
+# A malformed packet must never abort a handler with a Variant conversion
+# error. These coerce only sane scalar types and fall back otherwise.
+
+static func _safe_int(value: Variant, fallback: int = 0) -> int:
+	if value is int:
+		return int(value)
+	if value is float and is_finite(float(value)):
+		return int(value)
+	if value is bool:
+		return 1 if bool(value) else 0
+	return fallback
+
+
+## Snapshot keys are peer ids. Accept int keys (the host sends ints) and
+## integer strings/floats defensively; anything else is skipped.
+static func _safe_peer_id(value: Variant) -> int:
+	if value is int:
+		return int(value)
+	if value is float and is_finite(float(value)):
+		return int(value)
+	if value is String and (value as String).is_valid_int():
+		return int(value)
+	return 0
+
 # --- RPCs -----------------------------------------------------------------
 # Sender rules (see header): broadcasts accept host (1) only; requests
 # accept any connected peer; state requires sender == peer_id.
@@ -658,8 +891,11 @@ func _rpc_announce_name(player_name: String) -> void:
 	_broadcast_player_sync()
 
 
+## Client -> host damage request. `_client_amount` is kept ONLY for wire
+## compatibility: it is deliberately ignored. The host derives the damage
+## from the reported weapon's Arsenal stats (see _derive_weapon_damage).
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_request_damage(victim_id: int, amount: float, hit_position: Vector3,
+func _rpc_request_damage(victim_id: int, _client_amount: float, hit_position: Vector3,
 		is_headshot: bool, weapon_id: String) -> void:
 	if not is_host:
 		return  # Only the host resolves damage. Clients ignore this.
@@ -670,7 +906,15 @@ func _rpc_request_damage(victim_id: int, amount: float, hit_position: Vector3,
 		return
 	if sender == victim_id:
 		return  # No self-damage through the network path.
-	if not is_finite(amount) or amount < 0.0:
+	# Dead or unregistered attacker / dead victim: reject before any math.
+	if not _auth_hp.has(sender) or float(_auth_hp[sender]) <= 0.0:
+		return
+	if not _auth_hp.has(victim_id) or float(_auth_hp[victim_id]) <= 0.0:
+		return
+	# Non-finite vectors are rejected, never "repaired" into a hit.
+	if not hit_position.is_finite():
+		return
+	if _is_friendly_fire(sender, victim_id):
 		return
 	# Rate limit: bursts of damage requests are dropped, not queued.
 	var now := Time.get_ticks_msec() / 1000.0
@@ -683,8 +927,48 @@ func _rpc_request_damage(victim_id: int, amount: float, hit_position: Vector3,
 		return
 	kept.append(now)
 	_damage_request_times[sender] = kept
-	var hit := hit_position if hit_position.is_finite() else Vector3.ZERO
-	_host_apply_damage(sender, victim_id, amount, hit, is_headshot, weapon_id)
+	# Host-derived damage. An unknown/unresolvable weapon id is NOT the
+	# client's number: it resolves to the conservative fallback below.
+	var wid := _sanitize_weapon_id(weapon_id)
+	var stats := _weapon_stats(wid)
+	if not _consume_shot_token(sender, stats):
+		return  # firing faster than the reported weapon can
+	var derived := _derive_weapon_damage(wid, is_headshot)
+	_host_apply_damage(sender, victim_id, derived, hit_position, is_headshot, wid)
+
+
+## Token bucket at the reported weapon's real rate. `stats` is the Arsenal
+## row ({} for an unknown id, which uses a 600 RPM single-shot default).
+## Returns true when the request may proceed.
+func _consume_shot_token(peer_id: int, stats: Dictionary) -> bool:
+	var rpm := 600.0
+	var pellets := 1
+	if not stats.is_empty():
+		var raw_rpm: Variant = stats.get("rpm", rpm)
+		if raw_rpm is int or raw_rpm is float:
+			rpm = clampf(float(raw_rpm), 1.0, 2000.0)
+		var raw_pellets: Variant = stats.get("pellets", pellets)
+		if raw_pellets is int or raw_pellets is float:
+			pellets = clampi(int(raw_pellets), 1, 16)
+	# Shots (not pellets) per second -> requests per second.
+	var rate := clampf(rpm / 60.0 * float(pellets), 0.2, 60.0)
+	var now := Time.get_ticks_msec()
+	var bucket: Dictionary = _shot_buckets.get(peer_id, {})
+	if bucket.is_empty():
+		# Start with enough for exactly one shot (all its pellets).
+		bucket = {"tokens": minf(maxf(rate, 1.0), rate * (1.0 + SHOT_BUCKET_JITTER)),
+			"last_msec": now}
+	var elapsed := maxf(0.0, float(now - int(bucket.get("last_msec", now))) / 1000.0)
+	var cap := maxf(rate * (1.0 + SHOT_BUCKET_JITTER), 2.0)
+	var tokens := minf(float(bucket.get("tokens", 0.0)) + elapsed * rate, cap)
+	bucket["last_msec"] = now
+	if tokens < 1.0:
+		bucket["tokens"] = tokens
+		_shot_buckets[peer_id] = bucket
+		return false
+	bucket["tokens"] = tokens - 1.0
+	_shot_buckets[peer_id] = bucket
+	return true
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -725,20 +1009,36 @@ func _rpc_sync_players(snapshot: Dictionary) -> void:
 		return  # Only the host may broadcast the player list.
 	if is_host:
 		return  # Host owns the table; its local call is a no-op.
-	for peer_id in snapshot.keys():
-		var entry: Dictionary = snapshot[peer_id]
+	# Row-by-row type validation: a non-Dictionary row (or a non-scalar
+	# field) is SKIPPED instead of aborting the handler with a runtime
+	# conversion error (malformed packet -> no error spam on the host).
+	var seen: Dictionary = {}
+	for raw_id in snapshot.keys():
+		var peer_id := _safe_peer_id(raw_id)
+		if peer_id <= 0:
+			continue
+		var row: Variant = snapshot[raw_id]
+		if not (row is Dictionary):
+			continue
+		var entry: Dictionary = row
+		seen[peer_id] = true
 		if not players.has(peer_id):
-			players[peer_id] = (entry as Dictionary).duplicate()
+			players[peer_id] = {
+				"name": str(entry.get("name", "Player")),
+				"kills": _safe_int(entry.get("kills", 0)),
+				"deaths": _safe_int(entry.get("deaths", 0)),
+				"score": _safe_int(entry.get("score", 0)),
+			}
 			if not hp_mirror.has(peer_id):
 				hp_mirror[peer_id] = MAX_HP
-			player_joined.emit(int(peer_id), str(entry.get("name", "Player")))
+			player_joined.emit(peer_id, str(players[peer_id]["name"]))
 		else:
-			players[peer_id]["name"] = entry.get("name", players[peer_id].get("name", "Player"))
-			players[peer_id]["kills"] = entry.get("kills", players[peer_id].get("kills", 0))
-			players[peer_id]["deaths"] = entry.get("deaths", players[peer_id].get("deaths", 0))
-			players[peer_id]["score"] = entry.get("score", players[peer_id].get("score", 0))
+			players[peer_id]["name"] = str(entry.get("name", players[peer_id].get("name", "Player")))
+			players[peer_id]["kills"] = _safe_int(entry.get("kills", players[peer_id].get("kills", 0)))
+			players[peer_id]["deaths"] = _safe_int(entry.get("deaths", players[peer_id].get("deaths", 0)))
+			players[peer_id]["score"] = _safe_int(entry.get("score", players[peer_id].get("score", 0)))
 	for peer_id in players.keys():
-		if not snapshot.has(peer_id) and int(peer_id) != local_id:
+		if not seen.has(peer_id) and int(peer_id) != local_id:
 			players.erase(peer_id)
 			hp_mirror.erase(peer_id)
 			_puppets.erase(peer_id)
@@ -753,6 +1053,13 @@ func _rpc_state(peer_id: int, seq: int, pos: Vector3, yaw: float, pitch: float,
 		return  # A peer may only send state for itself.
 	if not players.has(peer_id):
 		return
+	# Reject non-finite transforms: never feed NaN/INF into a Node3D.
+	if not pos.is_finite() or not vel.is_finite() \
+			or not is_finite(yaw) or not is_finite(pitch) or not is_finite(hp):
+		return
+	# State is 20 Hz; allow ~30/s per peer, drop the excess.
+	if _state_rate_limited(peer_id):
+		return
 	var last: int = int(_last_state_seq.get(peer_id, -1))
 	if seq <= last:
 		return  # Stale / reordered snapshot.
@@ -765,6 +1072,22 @@ func _rpc_state(peer_id: int, seq: int, pos: Vector3, yaw: float, pitch: float,
 		})
 
 
+## Sliding-window per-peer state throttle (see MAX_STATE_REQUESTS_PER_SEC).
+func _state_rate_limited(peer_id: int) -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	var times: Array = _state_request_times.get(peer_id, [])
+	var kept: Array = []
+	for t in times:
+		if now - float(t) < 1.0:
+			kept.append(t)
+	if kept.size() >= MAX_STATE_REQUESTS_PER_SEC:
+		_state_request_times[peer_id] = kept
+		return true
+	kept.append(now)
+	_state_request_times[peer_id] = kept
+	return false
+
+
 # --- Forge RPCs (Worker C) ---------------------------------------------------
 # Same sender rules as above: broadcasts accept host (1) only; requests
 # accept any connected peer, host-only resolution, per-peer rate limit.
@@ -772,21 +1095,45 @@ func _rpc_state(peer_id: int, seq: int, pos: Vector3, yaw: float, pitch: float,
 # sanitize_entry — a forged place broadcast can never crash a peer or
 # spawn an unbuildable structure.
 
+## `ref` is the client's provisional-node handle (0 = legacy caller): a
+## refused placement echoes it back so the client can drop the provisional
+## instead of leaking a collidable node forever.
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_forge_request_place(spec: Dictionary, pos: Vector3, rot: Vector3) -> void:
+func _rpc_forge_request_place(spec: Dictionary, pos: Vector3, rot: Vector3,
+		ref: int = 0) -> void:
 	if not is_host:
 		return  # Only the host assigns instance ids / spawns the host copy.
 	var sender := multiplayer.get_remote_sender_id()
 	if sender <= 0 or not players.has(sender):
 		return
 	if _forge_rate_limited(sender):
+		_reject_forge_place(sender, ref)
 		return
 	if not pos.is_finite() or not rot.is_finite():
+		_reject_forge_place(sender, ref)
 		return
 	var entry: Dictionary = _ensure_forge_sync().call(
 		"host_place", spec, sender, pos, rot, null)
 	if not entry.is_empty():
 		rpc("_rpc_forge_place", entry)
+	else:
+		_reject_forge_place(sender, ref)
+
+
+func _reject_forge_place(peer_id: int, ref: int) -> void:
+	if ref != 0 and is_online():
+		rpc_id(peer_id, "_rpc_forge_reject", ref)
+
+
+## Host -> placing client: this placement was refused. Drop the matching
+## provisional node (NetForgeSync owns the bookkeeping).
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_forge_reject(ref: int) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return  # Only the host may reject placements.
+	if is_host:
+		return
+	_ensure_forge_sync().call("reject_provisional", ref)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -798,6 +1145,16 @@ func _rpc_forge_place(entry: Dictionary) -> void:
 	_ensure_forge_sync().call("apply_place", entry)
 
 
+## Ownership gate for client destroy/move requests: a peer may only act on
+## structures it placed. The host's own local path does not go through
+## these RPCs, so it can act on anything.
+func _forge_owned_by(peer_id: int, instance_id: int) -> bool:
+	var entry: Variant = _ensure_forge_sync().call("get_entry", instance_id)
+	if not (entry is Dictionary) or (entry as Dictionary).is_empty():
+		return false
+	return int((entry as Dictionary).get("owner", -1)) == peer_id
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_forge_request_remove(instance_id: int) -> void:
 	if not is_host:
@@ -807,6 +1164,8 @@ func _rpc_forge_request_remove(instance_id: int) -> void:
 		return
 	if _forge_rate_limited(sender):
 		return
+	if not _forge_owned_by(sender, instance_id):
+		return  # Not your structure: rejected explicitly.
 	if _ensure_forge_sync().call("host_remove", instance_id):
 		rpc("_rpc_forge_remove", instance_id)
 
@@ -831,6 +1190,8 @@ func _rpc_forge_request_update(instance_id: int, pos: Vector3, rot: Vector3) -> 
 		return
 	if not pos.is_finite() or not rot.is_finite():
 		return
+	if not _forge_owned_by(sender, instance_id):
+		return  # Not your structure: rejected explicitly.
 	var entry: Dictionary = _ensure_forge_sync().call("host_update", instance_id, pos, rot)
 	if not entry.is_empty():
 		rpc("_rpc_forge_update", entry)

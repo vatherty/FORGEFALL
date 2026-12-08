@@ -56,20 +56,34 @@ const BLOCK_PROPERTIES := ["standard", "reinforced"]
 
 ## Forbidden substrings in mod SCRIPT source. Checked BEFORE load; any hit
 ## disables the mod with an error. Fail-closed by design (e.g. "load(" also
-## matches "download(" — rename such helpers). This list is the floor, not
-## the ceiling: ModBlock's contract is ModAPI-only, full stop.
+## matches "download(" — rename such helpers).
+##
+## HONEST SCOPE: this is a SUBSTRING blocklist over a Turing-complete
+## language, so it is a guardrail against accidents and lazy malice, NOT a
+## security boundary. A determined author can obfuscate any of these. The
+## real boundary is the human approval screen plus "only install mods you
+## trust" — say that plainly rather than implying the scan is airtight.
+## The list below is the FLOOR: it covers the whole-object escape hatches
+## (obtaining the SceneTree, a node, the engine singleton or a signal) as
+## well as file/network/process access, because any one of those makes the
+## rest of the blocklist irrelevant. ModBlock's contract is ModAPI-only.
 const FORBIDDEN_SNIPPETS := [
 	"OS.execute", "OS.shell_open", "OS.create_process", "OS.",
 	"FileAccess", "DirAccess",
-	"Engine.get_singleton",
+	"ProjectSettings", "EditorInterface", "EditorSettings",
+	"Engine.get_singleton", "Engine.get_main_loop", "Engine.",
+	"get_main_loop", "SceneTree", "MainLoop",
+	"get_tree(", "get_node(", "get_parent", "get_children",
+	"find_child", "add_child", "remove_child", "queue_free", ".free(",
+	"set_process", "set_physics_process",
+	"connect(", "disconnect(", "call_deferred(", "call(",
 	"Expression", "GDScript.new",
 	"load(", "ResourceLoader", "preload(",
 	"ClassDB", "JavaScriptBridge",
 	"HTTPRequest", "HTTPClient", "TCPServer", "TCPStreamPeer",
 	"UDPServer", "PacketPeerUDP", "WebSocketPeer",
 	"Thread", "Semaphore", "Mutex",
-	".new(", "call(", "call_deferred(",
-	"@tool",
+	".new(", "@tool",
 ]
 
 static var _mods: Array = []

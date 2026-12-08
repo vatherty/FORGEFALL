@@ -1031,6 +1031,7 @@ func _refresh_make_history() -> void:
 	if _make_history_list == null:
 		return
 	for child in _make_history_list.get_children():
+		_make_history_list.remove_child(child)
 		child.queue_free()
 	var forge := _get_forge()
 	if forge == null or not forge.has_method("get_make_history"):
@@ -1141,6 +1142,7 @@ func _refresh_placed() -> void:
 	if _placed_list == null:
 		return
 	for c in _placed_list.get_children():
+		_placed_list.remove_child(c)
 		c.queue_free()
 	var structures := get_tree().get_nodes_in_group("forge_structure")
 	for node in structures:
@@ -1280,6 +1282,7 @@ func _refresh_reapply_visibility() -> void:
 
 func _refresh_history() -> void:
 	for child in _history_list.get_children():
+		_history_list.remove_child(child)
 		child.queue_free()
 	var query := "" if _history_search_input == null else _history_search_input.text.strip_edges()
 	var entries: Array[String] = []
@@ -1587,6 +1590,29 @@ func _on_mod_weapon_pressed(weapon_id: String, mod_name: String) -> void:
 
 func _on_loadout_pressed(loadout_name: String, primary_id: String, secondary_id: String) -> void:
 	var wm := _get_weapon_manager()
+	var lo := get_node_or_null("/root/Loadouts")
+	# Item 7: the Forge tab must write through the ONE loadout store.
+	# Main re-applies Loadouts.apply_active_to() on every spawn, so
+	# equipping only the live WeaponManager here was silently reverted.
+	if lo != null and lo.has_method("has_loadout") and lo.has_method("update_loadout") \
+			and bool(lo.call("has_loadout", loadout_name)):
+		var entry: Dictionary = lo.call("get_loadout", loadout_name) if lo.has_method("get_loadout") else {}
+		if bool(lo.call("update_loadout", loadout_name, primary_id, secondary_id,
+				str(entry.get("forge_preset", "")), str(entry.get("traversal", "")))):
+			var made_active := true
+			if lo.has_method("set_active"):
+				made_active = bool(lo.call("set_active", loadout_name))
+			if made_active and lo.has_method("apply_active_to") and wm != null:
+				lo.call("apply_active_to", wm)
+			elif lo.has_method("apply_loadout_to") and wm != null:
+				lo.call("apply_loadout_to", loadout_name, wm)
+			elif wm != null and wm.has_method("equip_loadout"):
+				wm.call("equip_loadout", primary_id, secondary_id)
+			_show_toast("%s loadout equipped — free." % loadout_name)
+			_play("ui_click")
+			return
+	# Fallback (no Loadouts autoload, or this preset was renamed/removed
+	# from the store): old live-only behaviour so the tab still works.
 	if wm == null or not wm.has_method("equip_loadout"):
 		_show_toast("Loadouts unavailable.")
 		return

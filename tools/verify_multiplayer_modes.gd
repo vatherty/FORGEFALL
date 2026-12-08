@@ -230,7 +230,12 @@ func _run_checks() -> void:
 	zh.call("add_points", 0, 1000)
 	_check("MP Zombies: host points mirror (peer 1 = 1000)",
 		int((z_host.get("_z_points") as Dictionary).get(1, -1)) == 1000)
-	z_client.call("_rpc_zombies_points", 1, 1000)
+	# Points wire semantics (hardened): clients report DELTAS to the host
+	# (_rpc_zombies_points); the host mirrors and broadcasts the
+	# authoritative total (_rpc_zombies_points_auth). The old client-side
+	# absolute-total apply is gone, so the replicate check drives the
+	# host->client authoritative RPC.
+	z_client.call("_rpc_zombies_points_auth", 1, 1000)
 	_check("MP Zombies: host points replicate to client",
 		int((z_client.get("_z_points") as Dictionary).get(1, -1)) == 1000
 		and zc.call("get_points", 1) == 1000)
@@ -249,7 +254,13 @@ func _run_checks() -> void:
 	_check("MP Zombies: host refuses the door (500 < 750 cost)",
 		not zh.call("is_door_open", "north_alley"))
 	zc.call("add_points", 0, 2000)  # client now 2500
-	z_host.call("_rpc_zombies_points", 2, 2500)
+	# Hardened wire: report DELTAS (max 500 per report, 4 reports/s). The
+	# client's 2000-point gain is four legal reports -> host mirror 2500.
+	# The linter check just above reported a delta in this same frame, so
+	# clear the real 1 s window first (headless has no frame gap here).
+	(z_host.get("_z_points_report_times") as Dictionary).clear()
+	for _i in 4:
+		z_host.call("_rpc_zombies_points", 2, 500)
 	z_host.call("_rpc_zombies_request_door", "north_alley", 2)
 	_check("MP Zombies: host opens the door + charges the buyer (2500 -> 1750)",
 		zh.call("is_door_open", "north_alley")
@@ -278,7 +289,8 @@ func _run_checks() -> void:
 		and int((z_client.get("_z_points") as Dictionary).get(1, -1)) == 1087)
 	# Perks mirror: client buys a perk locally -> host learns it.
 	zc.call("add_points", 0, 10000)
-	z_host.call("_rpc_zombies_points", 2, 11750)
+	# (The perk-mirror check below does not depend on the host's points
+	# mirror; the old absolute-total report is intentionally gone.)
 	var machine_id := str((zh.call("machine_perk", "bank")))  # perk id at the bank machine
 	var perk_res: Dictionary = zc.call("buy_perk", 0, "bank")
 	_check("MP Zombies: client buys a perk locally",

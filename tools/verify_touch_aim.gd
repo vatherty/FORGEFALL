@@ -10,6 +10,31 @@
 # Exit 0 = all checks pass; any FAIL prints and exits 1.
 extends SceneTree
 
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT persist across frames for an action that is
+# also bound to a joypad AXIS (move_forward/back/left/right). Godot clears the
+# API-pressed strength after ~2 frames, so headless movement tests measured
+# 0.00 m/s and failed. InputEventAction through parse_input_event() persists
+# like a real key press and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
 const GAIN := 0.0022  # must match touch_controls LOOK_GAIN (sensitivity 1.0)
 const BOGUS := Vector2(99999.0, -99999.0)
 
@@ -95,7 +120,7 @@ func _reset() -> void:
 	_mp.reset()
 	for a in ["move_forward", "move_back", "move_left", "move_right", "sprint",
 			"fire", "grapple", "ads"]:
-		Input.action_release(a)
+		_release(a)
 
 
 func _test_single_look() -> void:

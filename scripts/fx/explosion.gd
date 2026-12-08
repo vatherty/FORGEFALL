@@ -99,13 +99,31 @@ static func detonate(pos: Vector3, radius: float, damage: float,
 				at = (collider as Node3D).global_position
 			var dist := pos.distance_to(at)
 			var fall := 1.0 - clampf(dist / maxf(radius, 0.001), 0.0, 1.0) * 0.7
-			collider.take_damage(damage * fall, at, false)
+			_take_damage_with_source(collider, damage * fall, at, "explosion")
 	_apply_shake(tree, pos, radius, 1.0)
 	_spawn_debris(pos)
 	_flash(tree, pos, radius)
 	_fireball(pos, radius)
 	ImpactFX.spawn_smoke(pos, radius)
 	Sfx.play_3d(sound_id, pos)
+
+
+## Hand a blast hit to a target with an explicit damage-source tag.
+## Targets whose take_damage() takes the 5th `damage_type` argument
+## (Bulwark's shield rule) receive it; every legacy 3/4-argument
+## take_damage (player, structures, cover, test doubles) is called
+## exactly as before, so nothing loses its damage or breaks on arity.
+static func _take_damage_with_source(collider: Object, amount: float, at: Vector3, source: String) -> void:
+	for m in collider.get_method_list():
+		if str(m.get("name", "")) != "take_damage":
+			continue
+		var margs: Variant = m.get("args", [])
+		if margs is Array and (margs as Array).size() >= 5:
+			collider.call("take_damage", amount, at, false, null, source)
+		else:
+			collider.call("take_damage", amount, at, false)
+		return
+	collider.call("take_damage", amount, at, false)
 
 
 ## Visual-only pop for heavy Raptor impacts: flash + small shake, no damage.

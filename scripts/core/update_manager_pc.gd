@@ -35,16 +35,30 @@ signal notice(message: String)
 
 enum State { DISABLED, IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, READY, ERROR }
 
+const UpdateIntegrity = preload("res://scripts/core/update_integrity.gd")
+
 const VERSION_PC_JSON_PATH := "/version_pc.json"
 const ZIP_FILENAME := "forgefall-update.zip"
 const STAGING_DIRNAME := "staging"
 const HELPER_BASENAME := "update"
+## Sidecar files the Windows helper reads its paths from. Windows paths
+## cannot contain quotes, but they CAN contain '&' and '%', and a batch
+## file is parsed by cmd.exe — so the paths never appear in the script's
+## source. They are written next to the helper and read with `set /p`,
+## which performs no expansion.
+const SIDECAR_INSTALL := "update_install.txt"
+const SIDECAR_STAGING := "update_staging.txt"
+const SIDECAR_ZIP := "update_zip.txt"
+const SIDECAR_EXE := "update_exe.txt"
+const SIDECAR_FILES := [SIDECAR_INSTALL, SIDECAR_STAGING, SIDECAR_ZIP, SIDECAR_EXE]
 
 var state: int = State.DISABLED
 var remote_version_code := -1
 var remote_version_name := ""
 var remote_changelog := ""
 var remote_download_url := ""
+## SHA-256 the downloaded archive must match before install_update() runs.
+var remote_sha256 := ""
 var last_error := ""
 
 # Test hook: verify_updater_pc.gd sets this before add_child so _ready
@@ -115,10 +129,23 @@ static func download_url_for(os_name: String, data: Dictionary) -> String:
 	return ""
 
 
+## Picks the expected SHA-256 for one platform out of a parsed manifest.
+static func download_sha256_for(os_name: String, data: Dictionary) -> String:
+	if os_name == "Windows":
+		return str(data.get("windows_sha256", ""))
+	if os_name == "Linux":
+		return str(data.get("linux_sha256", ""))
+	return ""
+
+
 ## Pure manifest parser (testable without network).
-## Returns { ok, version_code, version_name, changelog, download_url, error }.
-## The download URL is validated for THIS platform only — a manifest may
-## legitimately omit the other platform's URL (e.g. a Windows-only hotfix).
+## Returns { ok, version_code, version_name, changelog, download_url,
+##           sha256, error }.
+##
+## A manifest is REJECTED (ok = false) unless it carries a valid SHA-256 for
+## THIS platform and an https URL on an allowlisted host. The digest is the
+## only thing standing between "a zip on the internet" and "code that runs
+## on the player's machine", so a manifest without one is not actionable.
 static func parse_manifest(body: PackedByteArray, os_name: String) -> Dictionary:
 	var out := {
 		"ok": false,
@@ -126,6 +153,7 @@ static func parse_manifest(body: PackedByteArray, os_name: String) -> Dictionary
 		"version_name": "",
 		"changelog": "",
 		"download_url": "",
+		"sha256": "",
 		"error": "",
 	}
 	var data: Variant = JSON.parse_string(body.get_string_from_utf8())
@@ -137,11 +165,19 @@ static func parse_manifest(body: PackedByteArray, os_name: String) -> Dictionary
 	out["version_name"] = str(d.get("version_name", ""))
 	out["changelog"] = str(d.get("changelog", ""))
 	out["download_url"] = download_url_for(os_name, d)
+	out["sha256"] = download_sha256_for(os_name, d)
 	if int(out["version_code"]) <= 0 or str(out["version_name"]).is_empty():
 		out["error"] = "bad version file"
 		return out
 	if str(out["download_url"]).is_empty():
 		out["error"] = "bad version file (no download URL for this platform)"
+		return out
+	if not UpdateIntegrity.is_allowed_url(str(out["download_url"]),
+			UpdateIntegrity.allowed_hosts(Tuning.UPDATE_BASE_URL)):
+		out["error"] = "update URL is not https on an allowlisted host"
+		return out
+	if not UpdateIntegrity.is_sha256_hex(str(out["sha256"])):
+		out["error"] = "bad version file (no SHA-256 for this platform)"
 		return out
 	out["ok"] = true
 	return out
@@ -217,6 +253,13 @@ func install_update() -> void:
 		notice.emit("Downloaded file missing — please retry the download.")
 		_set_state(State.AVAILABLE)
 		return
+	# Re-verify immediately before execution: READY was set after the
+	# download, but install_update() is a separate user action and the
+	# archive on disk is not otherwise protected.
+	if not UpdateIntegrity.verify_file(_zip_path, remote_sha256):
+		_cleanup_partial()
+		_fail_install("Update package changed or failed verification. Please download it again.")
+		return
 	# Fresh staging dir, then extract the ZIP into it.
 	DirAccess.remove_absolute(staging)
 	if DirAccess.make_dir_recursive_absolute(staging) != OK:
@@ -232,11 +275,25 @@ func install_update() -> void:
 	var exe_name := OS.get_executable_path().get_file()
 	var helper_name := HELPER_BASENAME + (".bat" if OS.get_name() == "Windows" else ".sh")
 	var helper_path := dir.path_join(helper_name)
+	var is_windows := OS.get_name() == "Windows"
+	# The paths are NOT interpolated into the helper's source (see the
+	# builders): Windows reads them from sidecar files, Linux from argv.
+	# A path containing '&', '%', '$(...)' or a quote therefore cannot
+	# become shell syntax.
+	if is_windows:
+		if not _write_sidecars(dir, {
+				SIDECAR_INSTALL: install_dir,
+				SIDECAR_STAGING: staging,
+				SIDECAR_ZIP: _zip_path,
+				SIDECAR_EXE: exe_name,
+			}):
+			_fail_install("Could not write the update helper's path files.")
+			return
 	var script_text := ""
-	if OS.get_name() == "Windows":
-		script_text = build_update_bat(install_dir, staging, _zip_path, exe_name, OS.get_process_id())
+	if is_windows:
+		script_text = build_update_bat(OS.get_process_id())
 	else:
-		script_text = build_update_sh(install_dir, staging, _zip_path, exe_name, OS.get_process_id())
+		script_text = build_update_sh(OS.get_process_id())
 	var f := FileAccess.open(helper_path, FileAccess.WRITE)
 	if f == null:
 		_fail_install("Could not write the update helper.")
@@ -246,10 +303,11 @@ func install_update() -> void:
 	# Launch the helper, then quit: the helper waits for our PID to exit
 	# before touching the install dir (the .exe is locked until then).
 	var pid := -1
-	if OS.get_name() == "Windows":
-		pid = OS.create_process("cmd", PackedStringArray(["/c", helper_path]))
+	if is_windows:
+		pid = OS.create_process("cmd", PackedStringArray(["/c", "call", helper_path]))
 	else:
-		pid = OS.create_process("sh", PackedStringArray([helper_path]))
+		pid = OS.create_process("sh", PackedStringArray([
+			helper_path, install_dir, staging, _zip_path, exe_name]))
 	if pid < 0:
 		# FALLBACK (anti-drag): the update is already downloaded. Tell the
 		# user exactly where it is and how to finish manually instead of
@@ -284,6 +342,7 @@ func _on_version_completed(result: int, response_code: int, _headers: PackedStri
 	remote_version_name = str(parsed["version_name"])
 	remote_changelog = str(parsed["changelog"])
 	remote_download_url = str(parsed["download_url"])
+	remote_sha256 = str(parsed["sha256"])
 	if remote_version_code > installed_version_code():
 		_set_state(State.AVAILABLE)
 		notice.emit("Update available: v%s." % remote_version_name)
@@ -306,10 +365,19 @@ func _on_download_completed(result: int, response_code: int, _headers: PackedStr
 	if not FileAccess.file_exists(_zip_path):
 		_fail("Download finished but the file is missing.", true)
 		return
+	# INTEGRITY GATE: nothing is extracted or executed unless the archive
+	# hashes to the digest the manifest declared. A mismatch deletes the
+	# file, so a tampered/corrupt transfer can never reach install_update().
+	if not UpdateIntegrity.verify_file(_zip_path, remote_sha256):
+		var got := UpdateIntegrity.file_sha256(_zip_path)
+		_cleanup_partial()
+		_fail("Update failed its integrity check (expected %s…, got %s…). "
+				% [remote_sha256.substr(0, 12), got.substr(0, 12)], true)
+		return
 	_set_state(State.READY)
 	_ensure_dialog()
 	_dialog.show_ready_pc()
-	notice.emit("Update downloaded — ready to install.")
+	notice.emit("Update downloaded — verified and ready to install.")
 
 
 func _fail(msg: String, manual: bool) -> void:
@@ -381,26 +449,31 @@ func _refresh_dialog() -> void:
 
 
 ## Extracts a ZIP into dest_dir (creates subdirs as needed). Rejects
-## entries that would escape dest_dir (zip-slip: ".." or absolute paths).
+## entries that would escape dest_dir (zip-slip). The check normalises
+## separators, rejects POSIX-absolute, Windows drive-letter-absolute and
+## UNC entries, and then verifies the SIMPLIFIED final path is still under
+## dest_dir — the last step is what actually catches `..` in any spelling.
 ## Returns false on any I/O failure.
 static func _extract_zip(zip_path: String, dest_dir: String) -> bool:
 	var reader := ZIPReader.new()
 	if reader.open(zip_path) != OK:
 		return false
-	for entry in reader.get_files():
-		if entry.contains("..") or entry.begins_with("/") or entry.begins_with("\\"):
+	var root := dest_dir.simplify_path().trim_suffix("/")
+	for raw_entry in reader.get_files():
+		var entry := str(raw_entry).replace("\\", "/")
+		if not _zip_entry_is_contained(root, entry):
 			reader.close()
 			return false
 		if entry.ends_with("/"):
-			if DirAccess.make_dir_recursive_absolute(dest_dir.path_join(entry)) != OK:
+			if DirAccess.make_dir_recursive_absolute(root.path_join(entry)) != OK:
 				reader.close()
 				return false
 			continue
-		var target := dest_dir.path_join(entry)
+		var target := root.path_join(entry)
 		if DirAccess.make_dir_recursive_absolute(target.get_base_dir()) != OK:
 			reader.close()
 			return false
-		var data := reader.read_file(entry)
+		var data := reader.read_file(raw_entry)
 		var out := FileAccess.open(target, FileAccess.WRITE)
 		if out == null:
 			reader.close()
@@ -411,21 +484,57 @@ static func _extract_zip(zip_path: String, dest_dir: String) -> bool:
 	return true
 
 
-## Builds the Windows helper script. All paths are baked in, double-quoted
-## (paths with spaces work). Waits for GAME_PID to exit (up to 60 s),
-## copies staging over the install dir, relaunches, cleans up temp + itself.
-## Pure function — unit-tested by verify_updater_pc.gd.
-static func build_update_bat(install_dir: String, staging_dir: String, zip_path: String, exe_name: String, game_pid: int) -> String:
+## True when the normalised archive entry stays inside `root`.
+## `entry` must already have backslashes converted to slashes.
+static func _zip_entry_is_contained(root: String, entry: String) -> bool:
+	if entry.is_empty() or entry.begins_with("/"):
+		return false
+	# Windows drive-letter absolute ("C:/Windows/...") and UNC ("//host").
+	if entry.length() >= 2 and entry[1] == ":":
+		return false
+	if entry.begins_with("//"):
+		return false
+	var target := root.path_join(entry).simplify_path()
+	if target == root:
+		return true  # the root directory entry itself
+	return target.begins_with(root + "/")
+
+
+## Writes the Windows helper's path sidecars. One value per file, no
+## expansion on read (see SIDECAR_*). Returns false if any write fails.
+static func _write_sidecars(dir: String, values: Dictionary) -> bool:
+	for name in values.keys():
+		var f := FileAccess.open(dir.path_join(str(name)), FileAccess.WRITE)
+		if f == null:
+			return false
+		f.store_string(str(values[name]))
+		f.close()
+	return true
+
+
+## Builds the Windows helper script.
+## SECURITY CONTRACT: this function takes NO path arguments and its output
+## must never contain a filesystem path. The four paths are written to
+## sidecar files by _write_sidecars() and read with `set /p`, which
+## performs no variable expansion — so a directory named `Game & calc` or
+## `100%` cannot break out into cmd syntax. verify_updater_pc.gd asserts
+## the generated text is path-free.
+## Waits for GAME_PID to exit (up to ~60 s), copies staging over the
+## install dir, relaunches, cleans up temp + itself.
+static func build_update_bat(game_pid: int) -> String:
 	var lines: Array[String] = []
 	lines.append("@echo off")
 	lines.append("rem FORGEFALL self-update helper (generated by the game).")
+	lines.append("rem Paths come from the sidecar files beside this script; no path")
+	lines.append("rem is written into this file, so no path can inject cmd syntax.")
 	lines.append("rem Waits for the game process to exit, copies the new files")
 	lines.append("rem over the install dir, relaunches, cleans up temp + itself.")
-	lines.append("setlocal")
-	lines.append("set \"INSTALL_DIR=%s\"" % install_dir)
-	lines.append("set \"STAGING_DIR=%s\"" % staging_dir)
-	lines.append("set \"ZIP_PATH=%s\"" % zip_path)
-	lines.append("set \"EXE_NAME=%s\"" % exe_name)
+	lines.append("setlocal DisableDelayedExpansion")
+	lines.append("set \"HELPER_DIR=%~dp0\"")
+	lines.append("set /p INSTALL_DIR=<\"%HELPER_DIR%update_install.txt\"")
+	lines.append("set /p STAGING_DIR=<\"%HELPER_DIR%update_staging.txt\"")
+	lines.append("set /p ZIP_PATH=<\"%HELPER_DIR%update_zip.txt\"")
+	lines.append("set /p EXE_NAME=<\"%HELPER_DIR%update_exe.txt\"")
 	lines.append("set /a WAITED=0")
 	lines.append(":waitloop")
 	lines.append("tasklist /FI \"PID eq %d\" 2>nul | findstr /I \"%d\" >nul" % [game_pid, game_pid])
@@ -439,24 +548,38 @@ static func build_update_bat(install_dir: String, staging_dir: String, zip_path:
 	lines.append("start \"\" \"%INSTALL_DIR%\\%EXE_NAME%\"")
 	lines.append("rmdir /S /Q \"%STAGING_DIR%\"")
 	lines.append("del \"%ZIP_PATH%\"")
+	lines.append("del \"%HELPER_DIR%update_install.txt\" 2>nul")
+	lines.append("del \"%HELPER_DIR%update_staging.txt\" 2>nul")
+	lines.append("del \"%HELPER_DIR%update_zip.txt\" 2>nul")
+	lines.append("del \"%HELPER_DIR%update_exe.txt\" 2>nul")
 	lines.append("del \"%~f0\"")
 	return "\n".join(lines) + "\n"
 
 
-## Builds the Linux helper script. Same contract as build_update_bat.
-## Launched via `sh update.sh` (no +x needed on the script itself);
-## the game binary gets +x after the copy (ZIP extraction loses it).
-## Pure function — unit-tested by verify_updater_pc.gd.
-static func build_update_sh(install_dir: String, staging_dir: String, zip_path: String, exe_name: String, game_pid: int) -> String:
+## Builds the Linux helper script.
+## SECURITY CONTRACT: paths arrive as positional arguments ("$1".."$4"),
+## never interpolated into this source — a directory containing `$(...)`,
+## backticks or quotes cannot execute. verify_updater_pc.gd asserts the
+## generated text is path-free.
+## Launched via `sh update.sh <install> <staging> <zip> <exe>` (no +x
+## needed on the script itself); the game binary gets +x after the copy
+## (ZIP extraction loses it).
+static func build_update_sh(game_pid: int) -> String:
 	var lines: Array[String] = []
 	lines.append("#!/bin/sh")
 	lines.append("# FORGEFALL self-update helper (generated by the game).")
+	lines.append("# Usage: update.sh <install_dir> <staging_dir> <zip_path> <exe_name>")
+	lines.append("# Paths are read from argv, never written into this file, so no")
+	lines.append("# path can inject shell syntax.")
 	lines.append("# Waits for the game process to exit, copies the new files")
 	lines.append("# over the install dir, relaunches, cleans up temp + itself.")
-	lines.append("INSTALL_DIR=\"%s\"" % install_dir)
-	lines.append("STAGING_DIR=\"%s\"" % staging_dir)
-	lines.append("ZIP_PATH=\"%s\"" % zip_path)
-	lines.append("EXE_NAME=\"%s\"" % exe_name)
+	lines.append("INSTALL_DIR=\"$1\"")
+	lines.append("STAGING_DIR=\"$2\"")
+	lines.append("ZIP_PATH=\"$3\"")
+	lines.append("EXE_NAME=\"$4\"")
+	lines.append("if [ -z \"$INSTALL_DIR\" ] || [ -z \"$STAGING_DIR\" ] || [ -z \"$EXE_NAME\" ]; then")
+	lines.append("  exit 2")
+	lines.append("fi")
 	lines.append("GAME_PID=%d" % game_pid)
 	lines.append("WAITED=0")
 	lines.append("while kill -0 \"$GAME_PID\" 2>/dev/null; do")

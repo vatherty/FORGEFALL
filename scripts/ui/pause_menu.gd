@@ -1,14 +1,15 @@
 # scripts/ui/pause_menu.gd
 # FORGEFALL — pause menu (Worker 6: HUD/UI).
-# RESUME / RESTART RUN / quick OPTIONS / QUIT TO MENU. Pauses the tree while
+# RESUME / RESTART RUN / SETTINGS / QUIT TO MENU. Pauses the tree while
 # open (root runs PROCESS_MODE_ALWAYS so buttons stay alive). Toggle with
 # ui_cancel (Esc) or the HUD's pause button; other workers can call
 # toggle_pause() via group "pause_menu".
+# The old inline quick-options sliders duplicated settings_menu.gd (and
+# bypassed Preferences, so the next Preferences.apply() reverted the
+# volume). SETTINGS opens the one settings screen; sliders now persist
+# through Preferences like every other settings control.
 extends Control
 
-var _options_box: VBoxContainer
-var _sens: HSlider
-var _master: HSlider
 var _resume_button: Button
 
 
@@ -60,16 +61,6 @@ func _build() -> void:
 	var quit := _menu_button("QUIT TO MENU")
 	quit.pressed.connect(_on_quit_to_menu)
 	buttons.add_child(quit)
-	_options_box = VBoxContainer.new()
-	_options_box.visible = false
-	_options_box.add_theme_constant_override("separation", 8)
-	buttons.add_child(_options_box)
-	_sens = _slider_row("SENSITIVITY", 0.5, 3.0, 0.05, _read_setting("sensitivity", 1.0))
-	_master = _slider_row("MASTER VOL", 0.0, 1.0, 0.01, _read_setting("master_vol", 0.9))
-	_master.value_changed.connect(_on_master_vol)
-	var controls := _menu_button("CONTROLS...")
-	controls.pressed.connect(_on_controls)
-	_options_box.add_child(controls)
 	_resume_button.grab_focus()
 	UiScale.prepare_menu(self)
 
@@ -84,25 +75,6 @@ func _menu_button(text: String) -> Button:
 	b.add_theme_font_size_override("font_size", 26)
 
 	return b
-
-
-func _slider_row(label_text: String, mn: float, mx: float, step: float, val: float) -> HSlider:
-	var row := HBoxContainer.new()
-	_options_box.add_child(row)
-	var l := Label.new()
-	StencilStyle.apply_body(l, 18, StencilStyle.TEXT, 2)
-	l.text = label_text
-	l.custom_minimum_size = Vector2(160, 0)
-	row.add_child(l)
-	var s := HSlider.new()
-	s.min_value = mn
-	s.max_value = mx
-	s.step = step
-	s.value = val
-	s.custom_minimum_size = Vector2(170, 28)
-	StencilStyle.style_slider(s)
-	row.add_child(s)
-	return s
 
 
 func _input(event: InputEvent) -> void:
@@ -141,19 +113,6 @@ func _on_options() -> void:
 	preload("res://scripts/ui/settings_menu.gd").open_in(self)
 
 
-func _on_controls() -> void:
-	_click()
-	var menu := RebindMenu.open_in(self)
-	if menu.has_signal("closed"):
-		menu.connect("closed", _on_rebind_closed)
-
-
-func _on_rebind_closed() -> void:
-	# Back from CONTROLS: focus returns to the pause menu.
-	if _resume_button != null and visible:
-		_resume_button.grab_focus()
-
-
 func _on_quit_to_menu() -> void:
 	_click()
 	get_tree().paused = false
@@ -162,19 +121,6 @@ func _on_quit_to_menu() -> void:
 		main.quit_to_menu()
 	else:
 		get_tree().change_scene_to_file("res://scenes/main.tscn")
-
-
-func _on_master_vol(v: float) -> void:
-	var mi := AudioServer.get_bus_index("Master")
-	if mi >= 0:
-		AudioServer.set_bus_volume_db(mi, linear_to_db(maxf(0.001, v)))
-
-
-func _read_setting(key: String, fallback: float) -> float:
-	var cfg := ConfigFile.new()
-	if cfg.load("user://forge_settings.cfg") != OK:
-		return fallback
-	return float(cfg.get_value("ui", key, fallback))
 
 
 func _click() -> void:

@@ -4,18 +4,12 @@ extends Control
 
 const SETTINGS_PATH := "user://forge_settings.cfg"
 
-var _options_dim: ColorRect
-var _options_panel: PanelContainer
-var _options_vb: VBoxContainer
-var _sens: HSlider
-var _sens_val: Label
-var _master: HSlider
-var _music: HSlider
-var _gyro: CheckButton
-var _quality: OptionButton
-var _update_status: Label
 var _map_select: OptionButton
-var _map_keys: Array[String] = ["dustline", "foundry", "outpost", "cinder_city", "tower_defense", "factory"]
+## Canonical built-in map order. `_map_keys` is the live list (it also
+## appends Studio maps at runtime and is rebuilt on open); this const is the
+## stable registry the map suites and docs assert against.
+const MAP_KEYS := ["dustline", "foundry", "outpost", "cinder_city", "tower_defense", "factory"]
+var _map_keys: Array = MAP_KEYS.duplicate()
 # Goal 6 PROGRESSION (Worker B): persistent loadout picker overlay scene.
 const LOADOUT_PICKER_SCENE := "res://scenes/ui/loadout_picker.tscn"
 # Mode-select overlay (Gameplay Rework): one overlay reused for the
@@ -46,7 +40,6 @@ var _deploy_bots: OptionButton
 var _deploy_status: Label
 var _deploy_mode: OptionButton
 var _deploy_preview_label: Label
-var _deploy_preview: TextureRect
 const DEPLOY_TOOLS := ["grapple", "jetpack", "portal", "none"]
 ## BB-8: TDM bot difficulty tiers (ids match BotFighter.SKILL_TIERS).
 const DEPLOY_BOT_TIERS := ["rookie", "regular", "hardened", "elite"]
@@ -68,7 +61,6 @@ func _layout_stack() -> void:
 	var title_size := clampi(int(size.x * 0.065), 48, 88)
 	_title_label.add_theme_font_size_override("font_size", title_size)
 	_title_fall.add_theme_font_size_override("font_size", title_size)
-	_size_options_panel()
 	if _mode_overlay_rows != null and _mode_overlay_rows.get_child_count() > 0:
 		var grid := _mode_overlay_rows.get_child(0) as GridContainer
 		if grid != null:
@@ -86,23 +78,11 @@ func _ready() -> void:
 	TowerDefenseSetup.load_selection()
 	_build()
 	_load_settings()
-	_hook_updater()
 	# Controller: menus need an initial focus owner or D-pad nav has
 	# nowhere to move FROM (Godot focus starts on nothing). Single
 	# Player is the first entry.
 	if not _menu_buttons.is_empty():
 		_menu_buttons[0].grab_focus()
-
-
-func _hook_updater() -> void:
-	var updater := _active_updater()
-	if updater == null:
-		return
-	if updater.has_signal("notice"):
-		updater.connect("notice", _on_updater_notice)
-	# Updater.State.DISABLED == 0: no update URL configured on this build.
-	if int(updater.get("state")) == 0 and _update_status != null:
-		_update_status.text = "updates not configured on this build"
 
 
 ## On Windows/Linux the PC updater owns updates (see UpdaterPC); the
@@ -117,20 +97,6 @@ func _active_updater() -> Node:
 		if pc != null:
 			return pc
 	return get_node_or_null("/root/Updater")
-
-
-func _on_updater_notice(msg: String) -> void:
-	if _update_status != null and is_instance_valid(_update_status):
-		_update_status.text = msg
-
-
-func _on_check_updates() -> void:
-	_click()
-	var updater := _active_updater()
-	if updater != null and updater.has_method("check_for_updates"):
-		updater.call("check_for_updates", true)
-	elif _update_status != null:
-		_update_status.text = "updater missing on this build"
 
 
 func _build() -> void:
@@ -206,7 +172,6 @@ func _build() -> void:
 	var footer := _label("A  SELECT     B  BACK     /     FORGEFALL", 14, Color(0.7, 0.74, 0.77))
 	footer.name = "Footer"
 	_stack.add_child(footer)
-	_build_options()
 	_build_mode_overlay()
 	_build_deploy()
 	_layout_stack()
@@ -272,195 +237,6 @@ func _menu_button(text: String) -> Button:
 	b.add_theme_font_size_override("font_size", 24)
 	_paint_button(b)
 	return b
-
-
-func _size_options_panel() -> void:
-	if _options_panel == null:
-		return
-	_options_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if _options_vb != null:
-		_options_vb.custom_minimum_size = Vector2(0, maxf(0, size.y - 96))
-		for row in _options_vb.find_children("*", "HBoxContainer", true, false):
-			if row.has_meta("settings_row"):
-				row.custom_minimum_size.x = minf(580, maxf(300, size.x - 96))
-
-
-func _build_options() -> void:
-	_options_dim = ColorRect.new()
-	_options_dim.name = "OptionsDim"
-	_options_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_options_dim.color = Color(0, 0, 0, 0.0)
-	_options_dim.visible = false
-	add_child(_options_dim)
-	_options_panel = PanelContainer.new()
-	_options_panel.name = "OptionsPanel"
-	_options_panel.visibility_changed.connect(func() -> void: _options_dim.visible = _options_panel.visible)
-	_options_panel.set_anchors_preset(Control.PRESET_CENTER)
-	var options_style := StencilStyle.panel(Color.TRANSPARENT, Color.TRANSPARENT, 0)
-	options_style.content_margin_left = 48
-	options_style.content_margin_right = 48
-	options_style.content_margin_top = 48
-	options_style.content_margin_bottom = 32
-	_options_panel.add_theme_stylebox_override("panel", options_style)
-	_options_panel.visible = false
-	add_child(_options_panel)
-	StencilStyle.cinematic_background(_options_panel, "armory")
-	var opt_scroll := UiScale.page("OptionsScroll")
-	_options_panel.add_child(opt_scroll)
-	var vb := VBoxContainer.new()
-	vb.name = "OptionsStack"
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.alignment = BoxContainer.ALIGNMENT_BEGIN
-	vb.add_theme_constant_override("separation", 20)
-	opt_scroll.add_child(vb)
-	_options_vb = vb
-
-	var head := Label.new()
-	StencilStyle.apply_title(head, 48, StencilStyle.TEXT, 0)
-	head.text = "SETTINGS"
-	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	vb.add_child(head)
-
-
-	_sens = _slider_row(vb, "SENSITIVITY", 0.5, 3.0, 0.05, 1.0)
-	_sens.value_changed.connect(func(_v: float) -> void: _save_settings())
-	_master = _slider_row(vb, "MASTER VOL", 0.0, 1.0, 0.01, 0.9)
-	_master.value_changed.connect(func(_v: float) -> void: _apply_volumes(); _save_settings())
-	_music = _slider_row(vb, "MUSIC VOL", 0.0, 1.0, 0.01, 0.7)
-	_music.value_changed.connect(func(_v: float) -> void: _apply_volumes(); _save_settings())
-
-	var gyro_row := HBoxContainer.new()
-	gyro_row.set_meta("settings_row", true)
-	gyro_row.custom_minimum_size.x = 580
-	gyro_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	vb.add_child(gyro_row)
-	var gl := Label.new()
-	StencilStyle.apply_body(gl, 20, StencilStyle.TEXT, 2)
-	gl.text = "GYRO AIM"
-	gl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	gyro_row.add_child(gl)
-	_gyro = CheckButton.new()
-	_gyro.disabled = true  # STRETCH: gyro aim not wired (android worker owns input)
-	_gyro.tooltip_text = "STRETCH — gyro aim not wired yet"
-	gyro_row.add_child(_gyro)
-
-	var q_row := HBoxContainer.new()
-	q_row.set_meta("settings_row", true)
-	q_row.custom_minimum_size.x = 580
-	q_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	vb.add_child(q_row)
-	var ql := Label.new()
-	StencilStyle.apply_body(ql, 20, StencilStyle.TEXT, 2)
-	ql.text = "QUALITY"
-	ql.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	q_row.add_child(ql)
-	_quality = OptionButton.new()
-	_quality.add_item("LOW", 0)
-	_quality.add_item("MEDIUM", 1)
-	_quality.add_item("HIGH", 2)
-	_quality.selected = 2
-	StencilStyle.style_button(_quality)
-	_quality.item_selected.connect(_on_quality)
-	q_row.add_child(_quality)
-
-	var upd_head := Label.new()
-	StencilStyle.apply_body(upd_head, 20, StencilStyle.ORANGE, 2)
-	upd_head.text = "GAME UPDATES"
-	upd_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	vb.add_child(upd_head)
-
-	var upd_row := HBoxContainer.new()
-	upd_row.set_meta("settings_row", true)
-	upd_row.custom_minimum_size.x = 580
-	upd_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	upd_row.add_theme_constant_override("separation", 12)
-	vb.add_child(upd_row)
-	var ub := Button.new()
-	ub.text = "CHECK FOR UPDATES"
-	ub.custom_minimum_size = Vector2(300, 54)
-	StencilStyle.style_button(ub)
-	ub.add_theme_font_size_override("font_size", 20)
-	ub.pressed.connect(_on_check_updates)
-	upd_row.add_child(ub)
-	_update_status = Label.new()
-	StencilStyle.apply_body(_update_status, 18, StencilStyle.TEXT_DIM, 2)
-	_update_status.text = "update check ready"
-	_update_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_update_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	upd_row.add_child(_update_status)
-	# WEB PORT (2026-10-19): no update channel in browsers — hide the row
-	# entirely instead of showing a dead button. (The Android Updater is also
-	# parked in DISABLED by UpdaterPC on web.)
-	upd_row.visible = not OS.has_feature("web")
-
-	# CONTROLS: full keyboard + gamepad remapping (v0.6.1). Opens the
-	# RebindMenu overlay; BACK returns here.
-	var controls := _menu_button("CONTROLS...")
-	controls.custom_minimum_size = Vector2(280, 54)
-	controls.pressed.connect(_on_controls)
-	var cc := HBoxContainer.new()
-	cc.add_child(controls)
-	vb.add_child(cc)
-
-	var back := _menu_button("BACK")
-	back.custom_minimum_size = Vector2(200, 54)
-	back.pressed.connect(func() -> void: _options_panel.visible = false; _focus_menu_button("OptionsButton"))
-	var bc := HBoxContainer.new()
-	bc.add_child(back)
-	vb.add_child(bc)
-	StencilStyle.navigation_button(back)
-	back.text = "‹  BACK"
-	var tabs := TabContainer.new()
-	tabs.name = "SettingsTabs"
-	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vb.add_child(tabs)
-	vb.move_child(tabs, 1)
-	var audio := VBoxContainer.new()
-	audio.name = "AUDIO"
-	audio.add_theme_constant_override("separation", 24)
-	tabs.add_child(audio)
-	var display := VBoxContainer.new()
-	display.name = "DISPLAY"
-	display.add_theme_constant_override("separation", 24)
-	tabs.add_child(display)
-	var input := VBoxContainer.new()
-	input.name = "CONTROLS"
-	input.add_theme_constant_override("separation", 24)
-	tabs.add_child(input)
-	_master.get_parent().reparent(audio)
-	_music.get_parent().reparent(audio)
-	q_row.reparent(display)
-	upd_head.reparent(display)
-	upd_row.reparent(display)
-	_sens.get_parent().reparent(input)
-	gyro_row.reparent(input)
-	cc.reparent(input)
-	vb.move_child(bc, vb.get_child_count() - 1)
-
-
-
-func _slider_row(parent: Control, label_text: String, mn: float, mx: float, step: float, val: float) -> HSlider:
-	var row := HBoxContainer.new()
-	row.set_meta("settings_row", true)
-	row.custom_minimum_size.x = 580
-	row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	parent.add_child(row)
-	var l := Label.new()
-	StencilStyle.apply_body(l, 20, StencilStyle.TEXT, 2)
-	l.text = label_text
-	l.custom_minimum_size = Vector2(190, 0)
-	row.add_child(l)
-	var s := HSlider.new()
-	s.min_value = mn
-	s.max_value = mx
-	s.step = step
-	s.value = val
-	s.custom_minimum_size = Vector2(140, 30)
-	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	StencilStyle.style_slider(s)
-	row.add_child(s)
-	return s
 
 
 func _on_map_selected(index: int) -> void:
@@ -716,18 +492,18 @@ func _launch_mode(mode_id: String) -> void:
 			if main != null and main.has_method("start_sp_mode"):
 				if bool(main.call("start_sp_mode", "tdm")):
 					return
-				if _mode_status_label != null:
+				if _deploy_status != null:
 					_deploy_status.text = "COULD NOT START TDM — SEE LOG."
-			elif _mode_status_label != null:
+			elif _deploy_status != null:
 				_deploy_status.text = "COULD NOT START TDM — MAIN MISSING."
 		"zombies":
 			var main_z := get_tree().current_scene
 			if main_z != null and main_z.has_method("start_sp_mode"):
 				if bool(main_z.call("start_sp_mode", "zombies")):
 					return
-				if _mode_status_label != null:
+				if _deploy_status != null:
 					_deploy_status.text = "COULD NOT START ZOMBIES — SEE LOG."
-			elif _mode_status_label != null:
+			elif _deploy_status != null:
 				_deploy_status.text = "COULD NOT START ZOMBIES — MAIN MISSING."
 		"mp_tdm":
 			var main := get_tree().current_scene
@@ -825,11 +601,6 @@ func _input(event: InputEvent) -> void:
 			_close_deploy()
 			get_viewport().set_input_as_handled()
 			return
-		if _options_panel != null and _options_panel.visible:
-			_options_panel.visible = false
-			_focus_menu_button("OptionsButton")
-			get_viewport().set_input_as_handled()
-			return
 		if _mode_overlay != null and _mode_overlay.visible:
 			_close_mode_select()
 			get_viewport().set_input_as_handled()
@@ -857,38 +628,13 @@ func _on_controls() -> void:
 
 
 func _on_rebind_closed() -> void:
-	# Back from CONTROLS: focus returns to the Options panel.
-	if _options_panel != null and _options_panel.visible:
-		InputBindings.grab_first_focus(_options_panel)
-	else:
-		_focus_menu_button("OptionsButton")
+	# Back from CONTROLS: focus returns to the SETTINGS entry.
+	_focus_menu_button("OptionsButton")
 
 
 func _on_quit() -> void:
 	_click()
 	get_tree().quit()
-
-
-func _on_quality(index: int) -> void:
-	_click()
-	# Perf scaler (android worker) may override; this is the menu-side default.
-	match index:
-		0:
-			get_viewport().scaling_3d_scale = 0.7
-		1:
-			get_viewport().scaling_3d_scale = 0.85
-		_:
-			get_viewport().scaling_3d_scale = 1.0
-	_save_settings()
-
-
-func _apply_volumes() -> void:
-	var mi := AudioServer.get_bus_index("Master")
-	if mi >= 0:
-		AudioServer.set_bus_volume_db(mi, linear_to_db(maxf(0.001, _master.value)))
-	var mu := AudioServer.get_bus_index("Music")
-	if mu >= 0:
-		AudioServer.set_bus_volume_db(mu, linear_to_db(maxf(0.001, _music.value)))
 
 
 func _save_settings() -> void:
@@ -903,17 +649,11 @@ func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
 		return
-	_sens.value = float(cfg.get_value("ui", "sensitivity", 1.0))
-	_master.value = float(cfg.get_value("ui", "master_vol", 0.9))
-	_music.value = float(cfg.get_value("ui", "music_vol", 0.7))
-	_quality.selected = int(cfg.get_value("ui", "quality", 2))
 	var saved_key := str(cfg.get_value("ui", "map_key", ""))
 	if saved_key.is_empty():
 		saved_key = _map_keys[clampi(int(cfg.get_value("ui", "map", 0)), 0, _map_keys.size() - 1)]
 	_map_select.selected = maxi(0, _map_keys.find(saved_key))
 	_on_map_selected(_map_select.selected)
-	_apply_volumes()
-	_on_quality(_quality.selected)
 
 
 func _click() -> void:
@@ -990,9 +730,6 @@ func _build_deploy() -> void:
 	_deploy_desc.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_deploy_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(_deploy_desc)
-	_deploy_preview = _map_art("factory")
-	_deploy_preview.visible = false
-	vb.add_child(_deploy_preview)
 	vb.add_child(_deploy_preview_label)
 	_deploy_status = _label("", 17, StencilStyle.ORANGE)
 	_deploy_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1061,30 +798,35 @@ func _refresh_deploy() -> void:
 	var forced := _selected_mode != "tdm"
 	_map_select.disabled = forced
 	_deploy_preview_label.text = ("TOWER DEFENSE" if _selected_mode == "tower_defense" else "ZOMBIES TOWN") if forced else _map_select.get_item_text(_map_select.selected)
-	var preview_key: String = _map_keys[_map_select.selected]
-	if forced:
-		preview_key = "tower_defense" if _selected_mode == "tower_defense" else "zombies_flat"
-	var preview_path := "res://assets/ui/maps/" + preview_key + ".png"
-	_deploy_preview.texture = load(preview_path) if ResourceLoader.exists(preview_path) else null
 	var entry := Loadouts.get_active_loadout()
 	_deploy_loadout.text = str(entry.get("name", "Assault")).to_upper() + "  ›"
 	_deploy_loadout.disabled = _selected_mode == "tower_defense"
 	var tool := TowerDefenseSetup.get_tool() if _selected_mode == "tower_defense" else str(entry.get("traversal", "grapple"))
 	_deploy_tool.select(maxi(0, DEPLOY_TOOLS.find(tool)))
-	_deploy_tool.set_item_disabled(3, _selected_mode == "tower_defense")
+	# "none" is a real loadout choice for TDM (player.gd accepts it), but
+	# the TD pre-run setup store has no "none" id, so it stays disabled
+	# there — the three layers agree on that one restriction.
+	var none_index := DEPLOY_TOOLS.find("none")
+	if none_index >= 0:
+		_deploy_tool.set_item_disabled(none_index, _selected_mode == "tower_defense")
 	_deploy_tool.disabled = _selected_mode == "zombies"
 	_deploy_bots.select(maxi(0, DEPLOY_BOT_TIERS.find(_selected_bot_tier())))
 	_deploy_bots.disabled = _selected_mode != "tdm"
-	if _selected_mode == "zombies":
-		_deploy_tool.select(3)
+	if _selected_mode == "zombies" and none_index >= 0:
+		_deploy_tool.select(none_index)
 	_deploy_status.text = "Zombies uses its own starting gear. Traversal is disabled by default." if _selected_mode == "zombies" else ""
 
 
 func _set_deploy_tool(index: int) -> void:
 	if _selected_mode == "zombies":
 		return
+	if index < 0 or index >= DEPLOY_TOOLS.size():
+		return
 	var tool: String = DEPLOY_TOOLS[index]
 	if _selected_mode == "tower_defense":
+		# TowerDefenseSetup.set_tool only accepts its own three ids.
+		if tool == "none":
+			return
 		TowerDefenseSetup.set_tool(tool)
 		TowerDefenseSetup.save_selection()
 	else:
@@ -1120,8 +862,3 @@ func _close_deploy() -> void:
 	_rebuild_mode_rows()
 	InputBindings.grab_first_focus(_mode_overlay)
 
-
-func _map_art(key: String) -> TextureRect:
-	var art := _art()
-	art.texture = load("res://assets/ui/maps/" + key + ".png")
-	return art

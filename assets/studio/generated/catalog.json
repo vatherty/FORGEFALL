@@ -1,0 +1,11 @@
+{
+	"assets": {},
+	"maps": {
+		"f4638506-7758d338-50871f17-19ec4a38": {
+			"name": "DeepSeek City",
+			"scene": "res://assets/studio/generated/maps/f4638506-7758d338-50871f17-19ec4a38.tscn",
+			"sha256": "8c96637b963bc34915a7e58e3a992b1baec64d80822ad9d8a7618f81efc797e6"
+		}
+	},
+	"version": 1
+}

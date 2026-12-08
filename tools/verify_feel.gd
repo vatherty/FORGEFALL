@@ -132,8 +132,35 @@ func _cmap(path: String) -> Dictionary:
 func _release_all() -> void:
 	for a in ["move_forward", "move_back", "move_left", "move_right",
 			"sprint", "crouch", "jump", "ads", "grapple"]:
-		Input.action_release(a)
+		_release(a)
 
+
+
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT hold across frames for an action that is also
+# bound to a joypad AXIS (move_forward/back/left/right are: W + axis 1/0).
+# Godot re-evaluates joypad motion each frame and the API-pressed strength is
+# cleared after ~2 frames, so a headless movement test measured 0.00 m/s.
+# Feeding an InputEventAction through parse_input_event() persists exactly
+# like a real key press, and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
 
 func _initialize() -> void:
 	var arena := Node3D.new()
@@ -206,8 +233,8 @@ func _process(delta: float) -> bool:
 			_player.position = Vector3(0.0, 2.0, 30.0)
 			_player.velocity = Vector3.ZERO
 			_player.rotation = Vector3.ZERO
-			Input.action_press("move_forward", 1.0)
-			Input.action_press("sprint", 1.0)
+			_press("move_forward")
+			_press("sprint")
 			_phase = 2
 			_frames = 0
 		2:
@@ -228,8 +255,8 @@ func _process(delta: float) -> bool:
 			_player.position = Vector3(0.0, 2.0, 30.0)
 			_player.velocity = Vector3.ZERO
 			_player.rotation = Vector3.ZERO
-			Input.action_press("move_forward", 1.0)
-			Input.action_press("sprint", 1.0)
+			_press("move_forward")
+			_press("sprint")
 			_slide_started = false
 			_slide_dist = 0.0
 			_crouch_attempts = 0
@@ -257,7 +284,7 @@ func _process(delta: float) -> bool:
 				# SLIDE_MIN_SPEED is 5.0 shipped: press only above it.
 				if _hspeed() >= 5.5 and bool(_player.call("is_on_floor")):
 					if _crouch_pressed_time < 0.0 or (_phase_time - _crouch_pressed_time > 0.35 and _crouch_attempts < 2):
-						Input.action_press("crouch", 1.0)
+						_press("crouch")
 						_crouch_pressed_time = _phase_time
 						_crouch_attempts += 1
 			if _phase_time > 6.0:
@@ -273,7 +300,7 @@ func _process(delta: float) -> bool:
 			_player.velocity = Vector3(0.0, 0.0, -_sprint_const)
 			_player.rotation = Vector3.ZERO
 			_player.call("_end_wallrun")
-			Input.action_press("move_forward", 1.0)
+			_press("move_forward")
 			_wall_started = false
 			_wall_dist = 0.0
 			_phase = 5
@@ -383,8 +410,8 @@ func _process(delta: float) -> bool:
 				_player.velocity = Vector3.ZERO
 				_player.rotation = Vector3.ZERO
 				_player.call("_end_wallrun")
-				Input.action_press("move_forward", 1.0)
-				Input.action_press("sprint", 1.0)
+				_press("move_forward")
+				_press("sprint")
 				_mom_airborne = false
 				_mom_apex_checked = false
 				_mom_land_time = -1.0
@@ -394,10 +421,10 @@ func _process(delta: float) -> bool:
 				if _hspeed() >= 10.5 and bool(_player.call("is_on_floor")):
 					_mom_jump_speed = _hspeed()
 					_mom_min_air = _mom_jump_speed
-					Input.action_press("jump", 1.0)
+					_press("jump")
 				if not bool(_player.call("is_on_floor")) and _mom_jump_speed > 0.0:
 					_mom_airborne = true
-					Input.action_release("jump")
+					_release("jump")
 				if _phase_time > 6.0:
 					_check(false, "momentum: reached sprint + jumped within 6 s")
 					_release_all()
@@ -442,8 +469,8 @@ func _process(delta: float) -> bool:
 				_player.velocity = Vector3(0.0, 0.0, -_sprint_const)
 				_player.rotation = Vector3.ZERO
 				_player.call("_end_wallrun")
-				Input.action_press("move_forward", 1.0)
-				Input.action_press("sprint", 1.0)
+				_press("move_forward")
+				_press("sprint")
 				_mom_crouch_pressed = false
 				_mom_land_time = -1.0
 				_mom_land_speed = 0.0
@@ -452,7 +479,7 @@ func _process(delta: float) -> bool:
 				# is_on_floor() on the teleport frame entering a slide
 				# before the fall).
 				_mom_crouch_pressed = true
-				Input.action_press("crouch", 1.0)
+				_press("crouch")
 			if bool(_player.call("is_on_floor")) and _player.get("_sliding") == true:
 				_mom_land_speed = _hspeed()
 				_mom_land_time = _phase_time
@@ -489,7 +516,7 @@ func _process(delta: float) -> bool:
 				_player.velocity = Vector3(0.0, 0.0, -2.0)
 				_player.rotation = Vector3.ZERO
 				_player.call("_end_wallrun")
-				Input.action_press("crouch", 1.0)
+				_press("crouch")
 				_mom_airborne = false
 				_mom_land_time = -1.0
 			if not bool(_player.call("is_on_floor")):
@@ -519,8 +546,8 @@ func _process(delta: float) -> bool:
 				_player.velocity = Vector3.ZERO
 				_player.rotation = Vector3.ZERO
 				_player.call("_end_wallrun")
-				Input.action_press("move_forward", 1.0)
-				Input.action_press("sprint", 1.0)
+				_press("move_forward")
+				_press("sprint")
 				_mom_slide_speed = 0.0
 				_mom_slide_min_air = 1e9
 				_mom_slide_airborne = false
@@ -532,16 +559,16 @@ func _process(delta: float) -> bool:
 					if _mom_slide_speed <= 0.0:
 						_mom_slide_speed = _hspeed()
 						_mom_slide_min_air = _mom_slide_speed
-						Input.action_press("jump", 1.0)
+						_press("jump")
 				elif _hspeed() >= 5.5 and bool(_player.call("is_on_floor")):
 					if _crouch_pressed_time < 0.0 or (_phase_time - _crouch_pressed_time > 0.35 and _crouch_attempts < 2):
-						Input.action_press("crouch", 1.0)
+						_press("crouch")
 						_crouch_pressed_time = _phase_time
 						_crouch_attempts += 1
 				if not bool(_player.call("is_on_floor")) and _mom_slide_speed > 0.0:
 					_mom_slide_airborne = true
-					Input.action_release("jump")
-					Input.action_release("crouch")
+					_release("jump")
+					_release("crouch")
 				if _phase_time > 6.0:
 					_check(false, "slide-hop: sliding + jumped within 6 s (sliding=%s)" % _player.get("_sliding"))
 					_release_all()
@@ -580,7 +607,6 @@ func _check_constants() -> void:
 	var g := _cmap("res://scripts/player/grapple_hook.gd")
 	var w := _cmap("res://scripts/weapons/weapon_base.gd")
 	var e := _cmap("res://scripts/enemies/enemy_base.gd")
-	var t := _cmap("res://scripts/core/tuning.gd")
 	# --- Movement: faster than pre-Feel baselines. ---
 	_sprint_const = float(p.get("SPRINT_SPEED", 0.0))
 	_check(_sprint_const >= FLOOR_SPRINT,
@@ -622,9 +648,9 @@ func _check_constants() -> void:
 		"grapple REEL_SPEED %.1f not slower than baseline %.1f" % [g_reel, BASE_GRAPPLE_REEL])
 	_check(g_range >= BASE_GRAPPLE_RANGE,
 		"grapple FIRE_RANGE %.1f not shorter than baseline %.1f" % [g_range, BASE_GRAPPLE_RANGE])
-	# Tuning mirror (warn-only: live values live in player.gd).
-	_warn(is_equal_approx(float(t.get("PLAYER_SPRINT_SPEED", -1.0)), _sprint_const),
-		"Tuning.PLAYER_SPRINT_SPEED mirrors player.gd SPRINT_SPEED (%.2f)" % float(t.get("PLAYER_SPRINT_SPEED", -1.0)))
+	# Tuning no longer mirrors per-system values (see tuning.gd's header):
+	# the live constant in player.gd is the only one, so there is nothing
+	# to cross-check here.
 	# --- Gunfeel constants. ---
 	_check(float(w.get("RECOIL_RECOVER_TIME", 0.0)) > 0.0
 			and float(w.get("RECOIL_RECOVER_TIME", 0.0)) <= 0.5,

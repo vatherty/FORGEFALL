@@ -148,10 +148,13 @@ func build(type_id: String) -> Dictionary:
 	_build_gun(type_id, pal)
 
 	# Head hitbox: Area3D in group "enemy_head" (weapon worker raycasts with
-	# collide_with_areas=true; a hit here = headshot).
+	# collide_with_areas=true; a hit here = headshot). It sits on the
+	# dedicated HEAD_LAYER bit — NOT the body's ENEMY_LAYER — so the body
+	# capsule can never be mistaken for a head and other areas (which all
+	# use layer 0) never intercept a bullet.
 	var head_area := Area3D.new()
 	head_area.name = "HeadHitbox"
-	head_area.collision_layer = 0
+	head_area.collision_layer = 8 # EnemyBase.HEAD_LAYER (layer 4, dedicated head bit)
 	head_area.collision_mask = 0
 	head_area.monitoring = false
 	head_area.monitorable = true

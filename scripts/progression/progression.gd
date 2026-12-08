@@ -45,6 +45,8 @@
 # the guard makes absence safe.
 extends Node
 
+const SaveFile = preload("res://scripts/core/save_file.gd")
+
 signal xp_changed(total_xp: int, level: int)
 ## Plan-50 item 21 (display only): emitted once per XP-paying event from
 ## report_event, with the exact amount _xp_for_event computed — the HUD's
@@ -57,6 +59,25 @@ signal equipped_changed(kind: String, id: String)
 
 const SAVE_PATH := "user://progression.json"
 const SAVE_VERSION := 1
+## Hard ceiling on lifetime XP. A hand-edited/hostile save cannot push the
+## curve (and therefore the menu) into an unbounded search.
+const MAX_TOTAL_XP := 10_000_000
+## Highest level the cached curve / binary search may return. 10_000_000
+## XP reaches ~level 2025 on the shipped curve, so this is headroom only.
+const MAX_LEVEL := 4096
+## Bump when the XP cost segments change so the cached cumulative
+## threshold table is rebuilt on the next call.
+const XP_CURVE_VERSION := 1
+
+## Keys this build owns. Anything else in a SAVE file written by a NEWER
+## build is carried through untouched (see _load/_save).
+const KNOWN_SAVE_KEYS := ["version", "total_xp", "equipped_title",
+	"equipped_emblem", "equipped_camos", "completed_puzzles"]
+
+## Cumulative XP to reach level N, index = N. Built once (curve constants
+## are compile-time) and reused, so get_level no longer re-sums per level.
+static var _xp_thresholds: Array = []
+static var _xp_thresholds_version: int = -1
 
 #region TUNABLES — XP values
 
@@ -84,7 +105,7 @@ const XP_PUZZLE_FIRST_CLEAR := 300
 
 ## Every unlock: {id, type, name, desc, required_level, ...type extras}.
 ## Types: "title" | "emblem" | "camo" (primary/accent Colors) |
-## "loadout_slot" (slot_index int). Ordered by required_level.
+## "loadout_slot". Ordered by required_level.
 const UNLOCKS: Array = [
 	{"id": "title_recruit", "type": "title", "name": "RECRUIT",
 		"desc": "Starting title.", "required_level": 1},
@@ -99,7 +120,7 @@ const UNLOCKS: Array = [
 	{"id": "emblem_skull", "type": "emblem", "name": "SKULL",
 		"desc": "You collect them now.", "required_level": 5},
 	{"id": "slot_3", "type": "loadout_slot", "name": "CUSTOM SLOT 3",
-		"desc": "A third custom loadout slot.", "required_level": 6, "slot_index": 2},
+		"desc": "A third custom loadout slot.", "required_level": 6},
 	{"id": "camo_arctic", "type": "camo", "name": "ARCTIC",
 		"desc": "Snow-white / ice-blue voxel recolor for any weapon.",
 		"required_level": 7,
@@ -113,7 +134,7 @@ const UNLOCKS: Array = [
 	{"id": "emblem_flame", "type": "emblem", "name": "FLAME",
 		"desc": "Still burning.", "required_level": 12},
 	{"id": "slot_4", "type": "loadout_slot", "name": "CUSTOM SLOT 4",
-		"desc": "A fourth custom loadout slot.", "required_level": 14, "slot_index": 3},
+		"desc": "A fourth custom loadout slot.", "required_level": 14},
 	{"id": "title_elite", "type": "title", "name": "ELITE",
 		"desc": "Top of the food chain.", "required_level": 15},
 	{"id": "camo_crimson", "type": "camo", "name": "CRIMSON",
@@ -123,7 +144,7 @@ const UNLOCKS: Array = [
 	{"id": "emblem_crown", "type": "emblem", "name": "CROWN",
 		"desc": "Owns the arena.", "required_level": 20},
 	{"id": "slot_5", "type": "loadout_slot", "name": "CUSTOM SLOT 5",
-		"desc": "A fifth custom loadout slot.", "required_level": 22, "slot_index": 4},
+		"desc": "A fifth custom loadout slot.", "required_level": 22},
 	{"id": "title_warlord_slayer", "type": "title", "name": "WARLORD SLAYER",
 		"desc": "The boss fell to you.", "required_level": 25},
 	{"id": "camo_gold", "type": "camo", "name": "GOLD",
@@ -131,7 +152,7 @@ const UNLOCKS: Array = [
 		"required_level": 30,
 		"primary": Color(0.85, 0.68, 0.15), "accent": Color(0.12, 0.12, 0.12)},
 	{"id": "slot_6", "type": "loadout_slot", "name": "CUSTOM SLOT 6",
-		"desc": "A sixth custom loadout slot.", "required_level": 32, "slot_index": 5},
+		"desc": "A sixth custom loadout slot.", "required_level": 32},
 	{"id": "emblem_diamond", "type": "emblem", "name": "DIAMOND",
 		"desc": "Unbreakable.", "required_level": 35},
 	{"id": "title_legend", "type": "title", "name": "LEGEND",
@@ -161,6 +182,11 @@ var _equipped_emblem: String = DEFAULT_EMBLEM
 var _equipped_camos: Dictionary = {}
 ## Chamber ids completed at least once (first-clear XP only).
 var _completed_puzzles: Array = []
+## Version written on the next save. A save from a NEWER build keeps its
+## version so this build does not relabel it as older.
+var _save_version: int = SAVE_VERSION
+## Unknown top-level keys from a newer save, carried through unchanged.
+var _extra_fields: Dictionary = {}
 
 
 func _ready() -> void:
@@ -248,7 +274,7 @@ func add_xp(amount: int, source: String) -> void:
 	if amount <= 0:
 		return
 	var old_level: int = get_level()
-	_total_xp += amount
+	_total_xp = mini(_total_xp + amount, MAX_TOTAL_XP)
 	var new_level: int = get_level()
 	_save()
 	xp_changed.emit(_total_xp, new_level)
@@ -263,13 +289,25 @@ func add_xp(amount: int, source: String) -> void:
 	# `source` is kept in the signature for future Stats/debug use.
 
 
-## Current level from total XP (level 1 at 0 XP).
+## Current level from total XP (level 1 at 0 XP). Binary search over the
+## cached cumulative thresholds, capped at MAX_LEVEL: O(log MAX_LEVEL)
+## regardless of the stored XP value.
 func get_level() -> int:
 	_ensure_loaded()
-	var level: int = 1
-	while _total_xp >= get_xp_for_level(level + 1):
-		level += 1
-	return level
+	if _total_xp <= 0:
+		return 1
+	var thresholds := _xp_curve()
+	if _total_xp >= int(thresholds[MAX_LEVEL]):
+		return MAX_LEVEL
+	var lo := 1
+	var hi := MAX_LEVEL
+	while lo < hi:
+		var mid := (lo + hi + 1) >> 1
+		if int(thresholds[mid]) <= _total_xp:
+			lo = mid
+		else:
+			hi = mid - 1
+	return lo
 
 
 ## Lifetime total XP.
@@ -301,17 +339,40 @@ func get_progress_to_next() -> float:
 
 ## Cumulative XP required to REACH level `n` (level 1 needs 0).
 ## Cost segments: L1-4: 500, L5-9: 1000, L10-19: 1500, L20-29: 2500,
-## L30-49: 4000, L50+: 5000.
+## L30-49: 4000, L50+: 5000. O(1): reads the cached table built once by
+## _xp_curve(); levels past the cache extrapolate on the 5000/level tail.
 func get_xp_for_level(n: int) -> int:
 	if n <= 1:
 		return 0
-	var total: int = 0
-	for lvl in range(1, n):
-		total += _cost_to_next(lvl)
-	return total
+	var thresholds := _xp_curve()
+	if n < thresholds.size():
+		return int(thresholds[n])
+	var last := thresholds.size() - 1
+	return int(thresholds[last]) + (n - last) * _cost_to_next(last)
 
 
-func _cost_to_next(level: int) -> int:
+## Cumulative threshold table, index = level. Rebuilt only when
+## XP_CURVE_VERSION changes (the cost segments are compile-time).
+static func _xp_curve() -> Array:
+	if _xp_thresholds_version == XP_CURVE_VERSION and not _xp_thresholds.is_empty():
+		return _xp_thresholds
+	var out: Array = []
+	out.resize(MAX_LEVEL + 1)
+	if MAX_LEVEL >= 0:
+		out[0] = 0
+	if MAX_LEVEL >= 1:
+		out[1] = 0
+	var cumulative := 0
+	for lvl in range(1, MAX_LEVEL):
+		cumulative += _cost_to_next(lvl)
+		out[lvl + 1] = cumulative
+	_xp_thresholds = out
+	_xp_thresholds_version = XP_CURVE_VERSION
+	return _xp_thresholds
+
+
+
+static func _cost_to_next(level: int) -> int:
 	if level < 5:
 		return 500
 	if level < 10:
@@ -486,43 +547,50 @@ func _ensure_loaded() -> void:
 	_load()
 
 
-## Version-tolerant load: every field is type-checked with a default;
-## a missing / corrupt / wrong-shaped file just means fresh defaults.
+## Version-tolerant load. Reads the crash-safe primary/backup pair, runs an
+## explicit migration switch for older versions, and warns (without
+## discarding) when the file was written by a NEWER build.
 func _load() -> void:
+	# Idempotent entry: a direct _load() call must not recurse through
+	# _ensure_loaded() via get_level() during the cosmetic validation.
+	_loaded = true
 	_total_xp = 0
 	_equipped_title = DEFAULT_TITLE
 	_equipped_emblem = DEFAULT_EMBLEM
 	_equipped_camos = {}
 	_completed_puzzles = []
-	if not FileAccess.file_exists(SAVE_PATH):
+	_save_version = SAVE_VERSION
+	_extra_fields = {}
+	var data: Dictionary = SaveFile.read_json(SAVE_PATH)
+	if data.is_empty():
+		if FileAccess.file_exists(SAVE_PATH):
+			push_warning("Progression: save file is unreadable; starting fresh.")
 		return
-	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
-		return
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	if not (parsed is Dictionary):
-		push_warning("Progression: save file is not a JSON object; starting fresh.")
-		return
-	var data: Dictionary = parsed as Dictionary
+	var stored_version := int(data.get("version", 0))
+	if stored_version > SAVE_VERSION:
+		push_warning("Progression: save version %d is newer than this build (%d) — loading known fields and preserving the rest." % [stored_version, SAVE_VERSION])
+		_save_version = stored_version
+		for key in data.keys():
+			if not KNOWN_SAVE_KEYS.has(str(key)):
+				_extra_fields[str(key)] = data[key]
+	else:
+		data = _migrate(data, stored_version)
 	var xp_val: Variant = data.get("total_xp", 0)
 	if xp_val is float or xp_val is int:
-		_total_xp = maxi(int(xp_val), 0)
+		# Clamped: a hand-edited huge value can never hang the level search.
+		_total_xp = clampi(int(xp_val), 0, MAX_TOTAL_XP)
 	var title_val: Variant = data.get("equipped_title", DEFAULT_TITLE)
-	if title_val is String and _unlock_for_id(str(title_val)) is Dictionary \
-			and not (_unlock_for_id(str(title_val))).is_empty() \
-			and str((_unlock_for_id(str(title_val))).get("type", "")) == "title":
+	if title_val is String and _equipped_ok(str(title_val), "title"):
 		_equipped_title = str(title_val)
 	var emblem_val: Variant = data.get("equipped_emblem", DEFAULT_EMBLEM)
-	if emblem_val is String and not (_unlock_for_id(str(emblem_val))).is_empty() \
-			and str((_unlock_for_id(str(emblem_val))).get("type", "")) == "emblem":
+	if emblem_val is String and _equipped_ok(str(emblem_val), "emblem"):
 		_equipped_emblem = str(emblem_val)
 	var camos_val: Variant = data.get("equipped_camos", {})
 	if camos_val is Dictionary:
 		var camos: Dictionary = camos_val as Dictionary
 		for weapon_id in camos.keys():
 			var camo_val: Variant = camos[weapon_id]
-			if camo_val is String and not (_unlock_for_id(str(camo_val))).is_empty() \
-					and str((_unlock_for_id(str(camo_val))).get("type", "")) == "camo":
+			if camo_val is String and _equipped_ok(str(camo_val), "camo"):
 				_equipped_camos[str(weapon_id)] = str(camo_val)
 	var puzzles_val: Variant = data.get("completed_puzzles", [])
 	if puzzles_val is Array:
@@ -531,19 +599,40 @@ func _load() -> void:
 				_completed_puzzles.append(str(p))
 
 
+## Explicit migration switch. Returns the dict this build reads.
+## v0 = pre-version saves (same key names, no "version" field).
+func _migrate(data: Dictionary, from_version: int) -> Dictionary:
+	match from_version:
+		0:
+			# Same v1 field names; nothing to rewrite.
+			pass
+		1:
+			pass
+		_:
+			# Unknown older version: field-by-field checks below still apply.
+			pass
+	return data
+
+
+## True when `id` is a real unlock of `kind` and the loaded level allows it.
+## Used on load so an edited save cannot equip an L50 title at level 1.
+func _equipped_ok(id: String, kind: String) -> bool:
+	var u: Dictionary = _unlock_for_id(id)
+	if u.is_empty() or str(u.get("type", "")) != kind:
+		return false
+	return get_level() >= int(u.get("required_level", 1))
+
+
 func _save() -> void:
-	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if f == null:
+	var data: Dictionary = _extra_fields.duplicate(true)
+	data["version"] = _save_version
+	data["total_xp"] = _total_xp
+	data["equipped_title"] = _equipped_title
+	data["equipped_emblem"] = _equipped_emblem
+	data["equipped_camos"] = _equipped_camos
+	data["completed_puzzles"] = _completed_puzzles
+	if not SaveFile.write_json(SAVE_PATH, data):
 		push_warning("Progression: could not save to %s." % SAVE_PATH)
-		return
-	f.store_string(JSON.stringify({
-		"version": SAVE_VERSION,
-		"total_xp": _total_xp,
-		"equipped_title": _equipped_title,
-		"equipped_emblem": _equipped_emblem,
-		"equipped_camos": _equipped_camos,
-		"completed_puzzles": _completed_puzzles,
-	}))
 
 
 ## Debug/test only: wipe in-memory + on-disk progress back to fresh defaults.
@@ -553,7 +642,7 @@ func reset_progress() -> void:
 	_equipped_emblem = DEFAULT_EMBLEM
 	_equipped_camos = {}
 	_completed_puzzles = []
+	_save_version = SAVE_VERSION
+	_extra_fields = {}
 	_loaded = true
-	var dir: DirAccess = DirAccess.open("user://")
-	if dir != null and dir.file_exists("progression.json"):
-		dir.remove("progression.json")
+	SaveFile.erase(SAVE_PATH)

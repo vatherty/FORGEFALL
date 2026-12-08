@@ -1,0 +1,40 @@
+name: verify
+
+# FORGEFALL verification. Before this workflow existed there was no CI at
+# all, tools/verify.sh always exited 0, and the 90+ headless suites were
+# never executed by anything — a green repo meant "nobody looked".
+#
+# Two gates:
+#   1. every .gd file compiles (tools/check_scripts.gd);
+#   2. every tools/verify_*.gd suite exits 0 AND prints a verdict line.
+# A suite that crashes before printing a verdict fails the build.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  gdscript:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot 4.7.2 (standard, no .NET)
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/godot.zip \
+            https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install -m 0755 /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+
+      - name: Compile every script
+        run: ./tools/verify.sh .
+
+      - name: Run every headless verification suite
+        run: ./tools/verify_all.sh .
+        env:
+          VERIFY_TIMEOUT_SEC: "180"

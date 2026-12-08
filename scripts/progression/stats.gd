@@ -57,10 +57,19 @@
 # so an old save can never crash the game.
 extends Node
 
+const SaveFile = preload("res://scripts/core/save_file.gd")
+
 signal stats_changed
 
 const SAVE_PATH := "user://stats.json"
 const SCHEMA_VERSION := 1
+## Every key _snapshot() owns. Anything else in a NEWER save is carried
+## through untouched (see sanitize/_snapshot).
+const KNOWN_SAVE_KEYS := ["version", "kills", "deaths", "wins", "losses",
+	"draws", "shots", "hits", "captures", "domination_hold_points",
+	"waves_completed", "puzzles_completed", "headshot_kills",
+	"time_played_s", "best_endless_wave", "best_endless_score",
+	"per_weapon_kills", "per_mode"]
 ## Flush at most this often while the game runs (seconds).
 const SAVE_INTERVAL_S := 60.0
 ## Modes the per-mode table tracks; anything else buckets to "other"
@@ -95,6 +104,10 @@ var _save_timer: float = 0.0
 var _dirty: bool = false
 var _match_active: bool = false
 var _match_mode: String = ""
+## Version written on the next save (kept when the loaded save is newer)
+## and unknown top-level keys from that newer save.
+var _save_version: int = SCHEMA_VERSION
+var _extra_fields: Dictionary = {}
 
 
 func _ready() -> void:
@@ -102,9 +115,15 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	time_played_s += maxf(delta, 0.0)
-	_save_timer += maxf(delta, 0.0)
-	if _dirty and _save_timer >= SAVE_INTERVAL_S:
+	var step := maxf(delta, 0.0)
+	if step <= 0.0:
+		return
+	time_played_s += step
+	# Accrued play time is real save data: mark dirty so the periodic
+	# flush (and the exit flush below) persists exploration/idle time.
+	_dirty = true
+	_save_timer += step
+	if _save_timer >= SAVE_INTERVAL_S:
 		save()
 
 
@@ -351,11 +370,9 @@ func reset_stats() -> void:
 ## Write the current stats to user://stats.json. Never crashes: a failed
 ## write warns and the in-memory stats stay live.
 func save() -> void:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if f == null:
-		push_warning("Stats: could not open %s for writing." % SAVE_PATH)
+	if not SaveFile.write_json(SAVE_PATH, _snapshot()):
+		push_warning("Stats: could not write %s." % SAVE_PATH)
 		return
-	f.store_string(JSON.stringify(_snapshot()))
 	_dirty = false
 	_save_timer = 0.0
 
@@ -370,22 +387,14 @@ func flush() -> void:
 ## an autoload instance, so the stats screen can render even if Stats
 ## was never registered. Missing / malformed / old file => defaults.
 static func load_snapshot() -> Dictionary:
-	if not FileAccess.file_exists(SAVE_PATH):
-		return default_stats()
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
-		return default_stats()
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	return sanitize(parsed)
+	return sanitize(SaveFile.read_json(SAVE_PATH))
 
 
 ## Delete the stats file (used by the stats screen's RESET when no
 ## autoload instance exists). Missing file is fine.
 static func reset_file() -> void:
-	if FileAccess.file_exists(SAVE_PATH):
-		var err := DirAccess.remove_absolute(SAVE_PATH)
-		if err != OK:
-			push_warning("Stats: could not delete %s (err %d)." % [SAVE_PATH, err])
+	if not SaveFile.erase(SAVE_PATH):
+		push_warning("Stats: could not delete %s." % SAVE_PATH)
 
 
 ## Full defaults for every field (the migration target for old saves).
@@ -416,11 +425,25 @@ static func default_stats() -> Dictionary:
 ## Anything non-Dictionary => defaults. Unknown keys ignored, missing
 ## keys defaulted, wrong-typed values coerced or defaulted, negatives
 ## clamped to 0. Never crashes on hostile input.
+## A save from a NEWER build is warned about and kept as-is (unknown keys
+## preserved) instead of being replaced with defaults.
 static func sanitize(raw: Variant) -> Dictionary:
 	var out := default_stats()
 	if not (raw is Dictionary):
 		return out
 	var d := raw as Dictionary
+	var stored_version := _as_int(d.get("version", 0), 0)
+	if stored_version > SCHEMA_VERSION:
+		push_warning("Stats: save version %d is newer than this build (%d) — loading known fields and preserving the rest." % [stored_version, SCHEMA_VERSION])
+		# Start from full defaults + the newer version, then carry over
+		# unknown keys so a newer build's fields are not dropped.
+		out = default_stats()
+		out["version"] = stored_version
+		for key in d.keys():
+			if not out.has(str(key)):
+				out[str(key)] = d[key]
+	else:
+		d = _migrate(d, stored_version)
 	for key in ["kills", "deaths", "wins", "losses", "draws", "shots", "hits",
 			"captures", "domination_hold_points", "waves_completed",
 			"puzzles_completed", "headshot_kills", "best_endless_wave",
@@ -450,14 +473,33 @@ static func sanitize(raw: Variant) -> Dictionary:
 			if not (modes[m] is Dictionary):
 				continue
 			var entry := modes[m] as Dictionary
+			var m_wins := maxi(0, _as_int(entry.get("wins", 0), 0))
+			var m_losses := maxi(0, _as_int(entry.get("losses", 0), 0))
+			var m_draws := maxi(0, _as_int(entry.get("draws", 0), 0))
+			# A match can never have fewer matches than recorded results.
+			# Repairs saves written before match_end counted its own match.
+			var m_matches := maxi(0, _as_int(entry.get("matches", 0), 0))
+			m_matches = maxi(m_matches, m_wins + m_losses + m_draws)
 			clean_modes[mkey] = {
-				"matches": maxi(0, _as_int(entry.get("matches", 0), 0)),
-				"wins": maxi(0, _as_int(entry.get("wins", 0), 0)),
-				"losses": maxi(0, _as_int(entry.get("losses", 0), 0)),
-				"draws": maxi(0, _as_int(entry.get("draws", 0), 0)),
+				"matches": m_matches,
+				"wins": m_wins,
+				"losses": m_losses,
+				"draws": m_draws,
 			}
 		out["per_mode"] = clean_modes
 	return out
+
+
+## Explicit migration switch. v0 = pre-version saves; v1 = current shape.
+static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
+	match from_version:
+		0:
+			pass
+		1:
+			pass
+		_:
+			pass
+	return d
 
 
 # --- Internals ---------------------------------------------------------------
@@ -467,6 +509,11 @@ func _load() -> void:
 
 
 func _apply_snapshot(snap: Dictionary) -> void:
+	_extra_fields.clear()
+	for key in snap.keys():
+		if not KNOWN_SAVE_KEYS.has(str(key)):
+			_extra_fields[str(key)] = snap[key]
+	_save_version = maxi(SCHEMA_VERSION, _as_int(snap.get("version", SCHEMA_VERSION), SCHEMA_VERSION))
 	kills = _as_int(snap.get("kills", 0), 0)
 	deaths = _as_int(snap.get("deaths", 0), 0)
 	wins = _as_int(snap.get("wins", 0), 0)
@@ -489,26 +536,26 @@ func _apply_snapshot(snap: Dictionary) -> void:
 
 
 func _snapshot() -> Dictionary:
-	return {
-		"version": SCHEMA_VERSION,
-		"kills": kills,
-		"deaths": deaths,
-		"wins": wins,
-		"losses": losses,
-		"draws": draws,
-		"shots": shots,
-		"hits": hits,
-		"captures": captures,
-		"domination_hold_points": domination_hold_points,
-		"waves_completed": waves_completed,
-		"puzzles_completed": puzzles_completed,
-		"headshot_kills": headshot_kills,
-		"time_played_s": time_played_s,
-		"best_endless_wave": best_endless_wave,
-		"best_endless_score": best_endless_score,
-		"per_weapon_kills": per_weapon_kills.duplicate(true),
-		"per_mode": per_mode.duplicate(true),
-	}
+	var out: Dictionary = _extra_fields.duplicate(true)
+	out["version"] = _save_version
+	out["kills"] = kills
+	out["deaths"] = deaths
+	out["wins"] = wins
+	out["losses"] = losses
+	out["draws"] = draws
+	out["shots"] = shots
+	out["hits"] = hits
+	out["captures"] = captures
+	out["domination_hold_points"] = domination_hold_points
+	out["waves_completed"] = waves_completed
+	out["puzzles_completed"] = puzzles_completed
+	out["headshot_kills"] = headshot_kills
+	out["time_played_s"] = time_played_s
+	out["best_endless_wave"] = best_endless_wave
+	out["best_endless_score"] = best_endless_score
+	out["per_weapon_kills"] = per_weapon_kills.duplicate(true)
+	out["per_mode"] = per_mode.duplicate(true)
+	return out
 
 
 func _mark_dirty() -> void:
@@ -538,14 +585,18 @@ func _begin_match(mode: String) -> void:
 
 
 func _end_match_record(won: bool, mode: String) -> void:
+	var had_start := _match_active
 	var m := _norm_mode(mode)
 	if m.is_empty():
-		if _match_active:
+		if had_start:
 			m = _match_mode
 		else:
-			_match_active = false
-			return
+			# No mode and no match_start: keep the win/loss consistent with
+			# per_mode by attributing it to "other" and counting the match.
+			m = "other"
 	var entry: Dictionary = _mode_entry(m)
+	if not had_start:
+		entry["matches"] = int(entry.get("matches", 0)) + 1
 	if won:
 		entry["wins"] = int(entry.get("wins", 0)) + 1
 	else:
@@ -568,14 +619,16 @@ func _mode_entry(mode: String) -> Dictionary:
 ## Draw variant of _end_match_record: per-mode draws += 1, lifetime
 ## draws already counted by the caller.
 func _end_match_record_draw(mode: String) -> void:
+	var had_start := _match_active
 	var m := _norm_mode(mode)
 	if m.is_empty():
-		if _match_active:
+		if had_start:
 			m = _match_mode
 		else:
-			_match_active = false
-			return
+			m = "other"
 	var entry: Dictionary = _mode_entry(m)
+	if not had_start:
+		entry["matches"] = int(entry.get("matches", 0)) + 1
 	entry["draws"] = int(entry.get("draws", 0)) + 1
 	per_mode[m] = entry
 	_match_active = false

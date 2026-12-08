@@ -12,10 +12,11 @@
 #   core HP / wave / phase (host TD instance is the truth); the
 #   Zombies doors (host-validated purchase, every peer opens the same
 #   door), downed/revive state (cross-peer revive), per-player points
-#   (each peer is authoritative for its OWN points and broadcasts
-#   them; the host validates door/revive purchases against that
-#   mirror), owned perks (mirror), Mystery Box spot. Forge structures
-#   in MP TD ride the existing NetForgeSync (host-authoritative).
+#   (clients report clamped DELTAS; the HOST owns the mirror and
+#   broadcasts the authoritative total, which door/revive purchases
+#   read), owned perks (mirror, capped/type-checked), Mystery Box spot
+#   (host-only). Forge structures in MP TD ride the existing
+#   NetForgeSync (host-authoritative).
 # - LOCAL (per peer, NOT synced): the enemies / waves themselves.
 #   WaveManager is local-only and there is no NetworkEnemy layer, so
 #   each peer fights its own local horde on its own map copy; the
@@ -67,6 +68,17 @@ const BOT_NAMES: Array[String] = ["VIPER", "GHOST", "HAVOC", "JACKAL", "ORION", 
 const BOT_RESPAWN_DELAY := 3.0
 const PLAYER_HIT_ATTRIB_WINDOW := 5.0
 const REVIVE_SHARE := 0.05  # 5% of the downed player's points (BO2 rule)
+## Zombies economy hardening (host-validated DELTAS, never client totals).
+const MAX_ZOMBIES_POINTS_PER_REPORT := 500
+const MAX_ZOMBIES_POINTS_REPORTS_PER_SEC := 4
+## Client-side coalescing cadence: local gameplay can emit several
+## points_changed events in one frame (multi-kill, nuke). Reports are
+## batched to this rate so the host's 4/s cap never drops earned points.
+const ZOMBIES_POINTS_REPORT_INTERVAL := 0.3
+const MAX_ZOMBIES_POINTS := 1000000  # ceiling on the host mirror
+const MAX_REVIVE_AWARD := 100
+const MIN_REVIVE_INTERVAL_SEC := 30.0
+const MAX_ZOMBIES_PERKS := 8
 
 var mode: String = ""
 var running := false
@@ -89,6 +101,10 @@ var _z_downed := {}  # peer_id -> bool
 var _z_perks := {}  # peer_id -> Array[String] (mirror)
 var _z_box_spot := 0
 var _applying_zombies_state := false
+var _z_points_report_times := {}  # peer_id -> Array (delta-report rate limit)
+var _z_revive_times := {}  # "reviver:downed" -> seconds (anti-farm interval)
+var _z_pending_points_delta := 0  # client: earned, not yet reported
+var _z_points_flush_t := 0.0
 
 
 func _ready() -> void:
@@ -102,6 +118,7 @@ var _respawns: Array = []  # {bot: BotFighter, t: float}
 var _last_player_attacker: Node = null
 var _last_player_hit_t := -999.0
 var _elapsed := 0.0
+var _team_sync_t := 0.0  # NetMatch team re-sync cadence (0.5 s)
 
 
 # --- Registration / live mode ------------------------------------------------
@@ -235,12 +252,20 @@ func start_mp(mp_mode: String, p_peer_ids: Array, p_names: Dictionary,
 		var team := 0 if counts[0] <= counts[1] else 1
 		counts[team] += 1
 		_teams[int(pid)] = team
+	# SINGLE SOURCE of team assignment: when a NetMatch owns the match, its
+	# host-assigned teams win (a client must never believe a different team
+	# than the host's roster). Standalone MP modes keep the local split.
+	_sync_teams_from_net_match()
 	player_team = int(_teams.get(local_peer_id, 0))
 	set_live_mode(mode)
 	_z_points.clear()
 	_z_doors.clear()
 	_z_downed.clear()
 	_z_perks.clear()
+	_z_points_report_times.clear()
+	_z_revive_times.clear()
+	_z_pending_points_delta = 0
+	_z_points_flush_t = 0.0
 	for pid in peer_ids:
 		_z_points[int(pid)] = 0
 		_z_downed[int(pid)] = false
@@ -337,11 +362,15 @@ func _on_mp_peer_joined(peer_id: int, _player_name: String) -> void:
 		return
 	peer_ids.append(peer_id)
 	peer_names[peer_id] = _player_name
-	var counts := [0, 0]
-	for pid in peer_ids:
-		if pid != peer_id:
-			counts[int(_teams.get(int(pid), 0))] += 1
-	_teams[peer_id] = 0 if counts[0] <= counts[1] else 1
+	var nm_teams := _net_match_teams()
+	if nm_teams.has(peer_id):
+		_teams[peer_id] = int(nm_teams[peer_id])
+	else:
+		var counts := [0, 0]
+		for pid in peer_ids:
+			if pid != peer_id:
+				counts[int(_teams.get(int(pid), 0))] += 1
+		_teams[peer_id] = 0 if counts[0] <= counts[1] else 1
 	_z_points[peer_id] = 0
 	_z_downed[peer_id] = false
 	_z_perks[peer_id] = []
@@ -459,17 +488,28 @@ func _z_player_id(peer_id: int) -> int:
 
 
 ## Local gameplay awarded the LOCAL player points (player_id 0 in the
-## local instance): mirror + broadcast as our own points. Mirror
-## entries (player_id != 0) are network-applied — never rebroadcast
-## (that would ping-pong). The mirror comparison also kills the
-## echo when a network apply lands on entry 0.
+## local instance). The wire carries a DELTA, never an absolute total:
+## the host clamps it and owns the authoritative total. Mirror entries
+## (player_id != 0) are network-applied — never rebroadcast (that would
+## ping-pong). The mirror comparison also kills the echo when a network
+## apply lands on entry 0.
 func _on_z_points(player_id: int, points: int) -> void:
 	if _applying_zombies_state or player_id != 0:
 		return
-	if int(_z_points.get(local_peer_id, -1)) == points:
+	var prev := int(_z_points.get(local_peer_id, 0))
+	var delta := int(points) - prev
+	if delta == 0:
 		return
-	_z_points[local_peer_id] = points
-	_broadcast("_rpc_zombies_points", [local_peer_id, points])
+	_z_points[local_peer_id] = int(points)
+	if is_host:
+		# Host's own local economy is authoritative: broadcast the total.
+		_broadcast("_rpc_zombies_points_auth", [local_peer_id, int(points)])
+		return
+	# Signed delta: local spends (perks / wall buys) lower the host mirror
+	# exactly like earnings raise it, so the mirror never drifts upward and
+	# a door purchase cannot be approved against spent points. The host
+	# clamps the magnitude and a client can only move its OWN balance.
+	_z_pending_points_delta += delta
 
 
 func _on_z_downed(player_id: int) -> void:
@@ -490,6 +530,10 @@ func _on_z_perk(player_id: int, _perk_id: String) -> void:
 
 func _on_z_box(spot_index: int) -> void:
 	if _applying_zombies_state:
+		return
+	# Host-only: the shared box is host-authoritative. A client roll is
+	# local-only and cannot move the box for everyone.
+	if not is_host:
 		return
 	if _z_box_spot == spot_index:
 		return
@@ -521,19 +565,73 @@ func _rpc_zombies_seed(seed: int) -> void:
 		_zombies.start_run(seed)
 
 
+## Client -> host: a signed points delta ("I earned / spent this much").
+## NEVER an absolute total: a client cannot rewrite its balance. Host
+## validates sender, clamps the delta magnitude, rate-limits positive
+## reports, applies it to the host mirror, then broadcasts the
+## authoritative total (_rpc_zombies_points_auth).
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_zombies_points(peer_id: int, points: int) -> void:
+func _rpc_zombies_points(peer_id: int, delta: int) -> void:
+	if not is_host:
+		return  # Only the host writes the mirror.
 	var sender := _sender_or(peer_id)
 	if sender != peer_id:
 		return  # a peer may only report its OWN points
-	if int(_z_points.get(peer_id, -1)) == points:
+	if not running or mode != "mp_zombies":
 		return
-	_z_points[peer_id] = points
+	if not peer_ids.has(peer_id) or not _z_points.has(peer_id):
+		return
+	var total := int(_z_points.get(peer_id, 0))
+	# Clamp the reported delta to +/- the per-report maximum: a forged huge
+	# delta buys at most one legal report's worth, and a spend report can
+	# only lower the reporter's OWN mirror.
+	var reported := clampi(delta, -MAX_ZOMBIES_POINTS_PER_REPORT, MAX_ZOMBIES_POINTS_PER_REPORT)
+	# Negative reports are self-spends: they cannot benefit the sender, and
+	# refusing them would refund a local purchase. Only positive earnings
+	# are rate-limited.
+	if reported == 0 or (reported > 0 and _z_points_report_rate_limited(peer_id)):
+		# Rejected: re-send the true total so the reporter converges.
+		if _net_connected():
+			rpc_id(peer_id, "_rpc_zombies_points_auth", peer_id, total)
+		return
+	total = clampi(total + reported, 0, MAX_ZOMBIES_POINTS)
+	_apply_zombies_points(peer_id, total)
+	_broadcast("_rpc_zombies_points_auth", [peer_id, total])
+
+
+## Host -> clients: the authoritative total for one peer.
+@rpc("authority", "call_remote", "reliable")
+func _rpc_zombies_points_auth(peer_id: int, total: int) -> void:
+	if is_host:
+		return
+	if not _z_points.has(peer_id):
+		return
+	_apply_zombies_points(peer_id, clampi(total, 0, MAX_ZOMBIES_POINTS))
+
+
+func _apply_zombies_points(peer_id: int, total: int) -> void:
+	_z_points[peer_id] = int(total)
 	if _zombies != null:
 		_applying_zombies_state = true
-		_zombies.mp_set_points(_z_player_id(peer_id), points)
+		_zombies.mp_set_points(_z_player_id(peer_id), int(total))
 		_applying_zombies_state = false
 	mp_zombies_state_changed.emit(zombies_state_snapshot())
+
+
+## Sliding-window per-peer cap on points reports (a few per second).
+func _z_points_report_rate_limited(peer_id: int) -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	var times: Array = _z_points_report_times.get(peer_id, [])
+	var kept: Array = []
+	for t in times:
+		if now - float(t) < 1.0:
+			kept.append(t)
+	if kept.size() >= MAX_ZOMBIES_POINTS_REPORTS_PER_SEC:
+		_z_points_report_times[peer_id] = kept
+		return true
+	kept.append(now)
+	_z_points_report_times[peer_id] = kept
+	return false
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -590,17 +688,31 @@ func _rpc_zombies_door(door_id: String, buyer: int, buyer_points_after: int) -> 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_zombies_request_revive(downed_peer: int, reviver_peer: int = -1) -> void:
-	if not is_host or not running:
+	if not is_host or not running or mode != "mp_zombies":
 		return
 	var reviver := _sender_or(reviver_peer)
 	if reviver < 0 or reviver == downed_peer:
 		return
+	if not peer_ids.has(reviver) or not peer_ids.has(downed_peer):
+		return  # only known peers
+	if not _z_downed.has(downed_peer) or not _z_downed.has(reviver):
+		return  # the HOST's recorded state must know both peers
 	if not bool(_z_downed.get(downed_peer, false)):
-		return  # not downed
+		return  # not downed (as recorded by the host)
 	if bool(_z_downed.get(reviver, false)):
 		return  # downed players cannot revive
-	var awarded := int(int(_z_points.get(downed_peer, 0)) * REVIVE_SHARE)
+	# Anti-farm: the same (reviver, downed) pair can share at most once per
+	# interval, no matter how often the client asks.
+	var pair_key := "%d:%d" % [reviver, downed_peer]
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - float(_z_revive_times.get(pair_key, -9999.0)) < MIN_REVIVE_INTERVAL_SEC:
+		return
+	# Award is computed on the HOST from the host mirror and clamped: a
+	# client cannot inflate its own total to inflate the share.
+	var awarded := clampi(int(int(_z_points.get(downed_peer, 0)) * REVIVE_SHARE),
+		0, MAX_REVIVE_AWARD)
 	var after := int(_z_points.get(reviver, 0)) + awarded
+	_z_revive_times[pair_key] = now
 	_apply_zombies_revive(reviver, downed_peer, after)
 	_broadcast("_rpc_zombies_revived", [reviver, downed_peer, after])
 
@@ -629,13 +741,31 @@ func _rpc_zombies_revived(reviver: int, downed_peer: int, reviver_points_after: 
 func _rpc_zombies_perks(peer_id: int, perks: Array) -> void:
 	var sender := _sender_or(peer_id)
 	if sender != peer_id:
+		return  # a peer may only report its OWN perks
+	if not running or mode != "mp_zombies" or not peer_ids.has(peer_id):
 		return
-	_z_perks[peer_id] = perks.duplicate()
+	# Unbounded arrays are a memory/abuse vector: cap the list AND require
+	# every element to be a String.
+	var clean: Array = []
+	for perk in perks:
+		if perk is String:
+			clean.append(perk)
+		if clean.size() >= MAX_ZOMBIES_PERKS:
+			break
+	_z_perks[peer_id] = clean
 	mp_zombies_state_changed.emit(zombies_state_snapshot())
 
 
-@rpc("any_peer", "call_remote", "reliable")
+## HOST -> clients only (authority): a non-host peer can never move the
+## shared Mystery Box in any mode.
+@rpc("authority", "call_remote", "reliable")
 func _rpc_zombies_box(spot_index: int) -> void:
+	if is_host:
+		return
+	if not running or mode != "mp_zombies":
+		return
+	if spot_index < 0 or spot_index > 63:
+		return
 	if _z_box_spot == spot_index:
 		return
 	_z_box_spot = spot_index
@@ -753,12 +883,59 @@ func _net_match() -> Node:
 	return get_tree().root.get_node_or_null("NetMatch")
 
 
+## Team assignment from the live NetMatch (duck-typed; {} when no match is
+## active, in which case MPModes keeps its own standalone split).
+func _net_match_teams() -> Dictionary:
+	var nm := _net_match()
+	if nm == null or not is_instance_valid(nm):
+		return {}
+	if not nm.has_method("get_player_info") or nm.get("match_active") != true:
+		return {}
+	var out: Dictionary = {}
+	for pid in peer_ids:
+		var info: Variant = nm.call("get_player_info", int(pid))
+		if info is Dictionary and (info as Dictionary).has("team"):
+			var team := int((info as Dictionary)["team"])
+			if team >= 0 and team <= 1:
+				out[int(pid)] = team
+	return out
+
+
+## Re-apply NetMatch's assignment onto this node's mirror. Returns true
+## when a team changed (caller may react, e.g. refresh HUD).
+func _sync_teams_from_net_match() -> bool:
+	var nm_teams := _net_match_teams()
+	if nm_teams.is_empty():
+		return false
+	var changed := false
+	for pid in nm_teams.keys():
+		if int(_teams.get(int(pid), -1)) != int(nm_teams[pid]):
+			_teams[int(pid)] = int(nm_teams[pid])
+			changed = true
+	if changed:
+		player_team = int(_teams.get(local_peer_id, player_team))
+	return changed
+
+
 # --- per-frame ---------------------------------------------------------------------
 
 func _process(delta: float) -> void:
 	if not running:
 		return
 	_elapsed += delta
+	_team_sync_t -= delta
+	if _team_sync_t <= 0.0:
+		_team_sync_t = 0.5
+		_sync_teams_from_net_match()
+	# Client -> host points DELTA flush (a few reports/second, coalesced).
+	if mode == "mp_zombies" and not is_host and _z_pending_points_delta != 0:
+		_z_points_flush_t -= delta
+		if _z_points_flush_t <= 0.0:
+			_z_points_flush_t = ZOMBIES_POINTS_REPORT_INTERVAL
+			var send_delta := clampi(_z_pending_points_delta,
+				-MAX_ZOMBIES_POINTS_PER_REPORT, MAX_ZOMBIES_POINTS_PER_REPORT)
+			_z_pending_points_delta -= send_delta
+			_broadcast("_rpc_zombies_points", [local_peer_id, send_delta])
 	for i in range(_respawns.size() - 1, -1, -1):
 		var entry: Dictionary = _respawns[i]
 		entry["t"] = float(entry["t"]) - delta

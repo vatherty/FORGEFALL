@@ -717,7 +717,27 @@ static func make_weapon(weapon_id: String) -> WeaponBase:
 
 # --- Viewmodel factory ---
 
+## Item 16 (Progression camo): a per-build recolor override for the two
+## palette keys a camoable viewmodel uses. EMPTY by default, so every
+## existing build resolves through VoxelBuilder.PALETTE exactly as before.
+static var _camo_colors: Dictionary = {}
+
+
+## Set (or clear) the camo recolor pair consulted by _pal() for the
+## "primary" / "accent" palette keys. Called by WeaponBase before it
+## builds a viewmodel.
+static func set_camo_colors(primary: Color, accent: Color) -> void:
+	_camo_colors = {"primary": primary, "accent": accent}
+
+
+## Drop the camo override — palettes fall back to VoxelBuilder.PALETTE.
+static func clear_camo_colors() -> void:
+	_camo_colors = {}
+
+
 static func _pal(key: String) -> Color:
+	if _camo_colors.has(key):
+		return _camo_colors[key] as Color
 	return VoxelBuilder.PALETTE.get(key, Color.WHITE)
 
 
@@ -779,6 +799,8 @@ static func build_viewmodel(weapon_id: String, visual_info: Dictionary = {}) -> 
 	if vm != null and optic_class(weapon_id) in ["reflex", "acog"]:
 		_carve_sight_tunnel(vm, sight_anchor(weapon_id))
 		_make_optic_glass(vm)
+		if optic_class(weapon_id) == "acog":
+			_defuse_acog_glass_glare(vm)
 	# BB-1c/BB-1d: glass-optic weapons gain the picture-in-picture lens
 	# screen inside the carved tunnel (BB-1c ACOG — Colin: keep the 3x
 	# FOV zoom AND "a zoom and parallax effect on the lens as well";
@@ -792,6 +814,11 @@ static func build_viewmodel(weapon_id: String, visual_info: Dictionary = {}) -> 
 	if vm != null and optic_class(weapon_id) in ["reflex", "acog"]:
 		_add_pip_screen(vm, sight_anchor(weapon_id), optic_class(weapon_id),
 			_sight_family(weapon_id))
+	# BB-1e: the BR-3's shipped optic is an open frame (bezel, rear
+	# ring, top strap — no side walls) under ACOG data. Colin: the
+	# sight should have a FULL housing. Close the tube at build time.
+	if vm != null and _sight_family(weapon_id) == "br3":
+		_add_acog_housing_walls(vm, sight_anchor(weapon_id))
 	return vm
 
 
@@ -803,8 +830,10 @@ static func build_viewmodel(weapon_id: String, visual_info: Dictionary = {}) -> 
 ## sight picture, not a blocker (the ADS verify's tunnel check skips
 ## it by name).
 ##   br3 (ACOG): window ("Optic front glass") 52x36 mm at z -0.125
-##     around the anchor (0, 0.193, -0.090) -> 34 mm disc (the window's
-##     inner height, less a bezel's width) at anchor + 0.042.
+##     around the anchor (0, 0.193, -0.090) -> 34 mm square quad (the
+##     window's inner height, less a bezel's width) at anchor + 0.042;
+##     the shader aperture on it was a disc until BB-1f made it a
+##     square to match the quad (Colin's voxel pin).
 ##   ar7 (reflex): lens plate ("Optic lens front") 49x45 mm at
 ##     z -0.154 around the anchor (0, 0.142, -0.118); plate layers at
 ##     z -0.152 / -0.083 -> 40x34 mm rounded-rect screen at +0.038.
@@ -842,8 +871,9 @@ static func _add_pip_screen(vm: Node3D, anchor: Vector3, optic: String, family: 
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://assets/shaders/optic_lens.gdshader")
 	# Per-family look (see optic_lens.gdshader's header): the ACOG
-	# keeps the shader defaults (full-frame sample, cross + dot,
-	# circular aperture, 0.85 shadow); the reflex family gets the
+	# keeps the cross + dot reticle, square aperture and 0.85
+	# shadow (its sample_rect is fed per frame by WeaponBase since
+	# BB-1e); the reflex family gets the
 	# dot-only reticle in a rounded-rect aperture, a subtler shadow
 	# (open housing — the swim is the star), a chunkier dot, and a
 	# centre-crop sample_rect that WeaponBase feeds per frame (its
@@ -856,11 +886,61 @@ static func _add_pip_screen(vm: Node3D, anchor: Vector3, optic: String, family: 
 		mat.set_shader_parameter("corner_radius", 0.16)
 		mat.set_shader_parameter("shadow_strength", 0.45)
 		mat.set_shader_parameter("dot_radius", 0.07)
+	elif optic == "acog":
+		# BB-1e: Colin — the ACOG glass read as a white translucent
+		# layer over the sight. Same glass, less of it: a darker,
+		# less-white tint at half the hip opacity. The ADS coating
+		# mixes toward the same tint, so it calms down too. (The
+		# GLB front-glass plate is a dark amber (0.26, 0.15, 0.11)
+		# at alpha 0.20 — it was never the white layer; untouched.)
+		mat.set_shader_parameter("glass_tint", Color(0.36, 0.43, 0.50))
+		mat.set_shader_parameter("glass_alpha", 0.10)
+		# BB-1f: Colin, after BB-1e — the white glare/filter is
+		# STILL on the scope, and the glass should be SQUARE, not
+		# round ("cause it's voxel"). Two moves: (1) the coating
+		# mix over the ADS picture goes to ZERO for the ACOG — the
+		# picture passes through the glass un-filmed (the reflex
+		# keeps its 0.15 coating; the shared shader default is
+		# unchanged). (2) The aperture takes the rect branch with
+		# corner_radius 0 and the quad's own aspect (the br3 quad
+		# is already 34x34 mm) — a sharp square window. The 1.5x
+		# crop lives in sample_rect (WeaponBase), untouched, and
+		# the square still sits inside the window (52x36 mm) and
+		# the housing walls (inner faces at |x| 0.026, glass
+		# half-width 0.017).
+		mat.set_shader_parameter("aperture_shape", 1)
+		mat.set_shader_parameter("aperture_aspect", size.x / size.y)
+		mat.set_shader_parameter("corner_radius", 0.0)
+		mat.set_shader_parameter("coating_strength", 0.0)
 	disc.material_override = mat
 	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	disc.position = Vector3(anchor.x, anchor.y,
 		anchor.z + float(PIP_SCREEN_Z.get(family, PIP_SCREEN_Z_DEFAULT)))
 	vm.add_child(disc)
+
+
+## BB-1e: close the BR-3 ACOG tube. The shipped GLB optic carries
+## geometry in the side-wall bands only at the front bezel (z -0.125)
+## and the rear ring (z -0.065) — between them the tube is open air
+## under a top strap (measured from the raw model; the BB-1b carve
+## removes none of it). Two darkmetal side plates in the game's
+## procedural-housing style (the fallback builders' sight housings
+## are darkmetal boxes) span bezel to rear ring just outside the
+## glass rim (glass half-width 0.026): clear of the carved tunnel
+## (|x| <= 0.015) and of the sight cone through the window, so the
+## picture is framed, never blocked. Names avoid "lens"/"glass" so
+## _make_optic_glass never turns them transparent. Guarded: a mod
+## build that recursed through the base viewmodel adds them once.
+static func _add_acog_housing_walls(vm: Node3D, anchor: Vector3) -> void:
+	if vm.get_node_or_null("Optic housing wall L") != null:
+		return
+	var wall_size := Vector3(0.004, 0.048, 0.064)
+	var wall_l := _c(vm, wall_size, "darkmetal",
+		Vector3(anchor.x - 0.028, anchor.y, anchor.z - 0.005))
+	wall_l.name = "Optic housing wall L"
+	var wall_r := _c(vm, wall_size, "darkmetal",
+		Vector3(anchor.x + 0.028, anchor.y, anchor.z - 0.005))
+	wall_r.name = "Optic housing wall R"
 
 
 ## BB-1b: the GLB optics are SOLID — behind the front lens plate, two
@@ -1072,6 +1152,32 @@ static func _make_optic_glass(vm: Node) -> void:
 			glass.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 			glass.roughness = 0.12
 			mi.set_surface_override_material(s, glass)
+
+
+## BB-1f: ACOG-only glare defuse, run after _make_optic_glass.
+## BB-1e cleared the plate's ALBEDO as the white layer's source —
+## dark amber, innocent. But _make_optic_glass leaves the plate
+## glossy: roughness 0.12 with the default 0.5 specular. A shaded,
+## glossy plate answers the sun and the sky with an additive
+## near-white specular/env sheen — that sheen is the "white glare
+## still on the scope" Colin reported after BB-1e (the VM's
+## llvmpipe captures barely show it; the Deck's real sky does).
+## Kill the glare terms, keep the glass: specular 0 and roughness
+## 1 leave the faint amber tint at alpha 0.20 (the BB-1b verify
+## contract) with no highlight left to form. The materials are the
+## per-build overrides _make_optic_glass just created, so no
+## shared resource is mutated; the reflex family keeps its gloss.
+static func _defuse_acog_glass_glare(vm: Node) -> void:
+	for node in _lens_nodes(vm):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(s)
+			if mat is StandardMaterial3D:
+				var sm := mat as StandardMaterial3D
+				sm.metallic_specular = 0.0
+				sm.roughness = 1.0
 
 
 static func _lens_nodes(node: Node) -> Array:

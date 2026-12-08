@@ -262,11 +262,8 @@ func run() -> void:
 	await _check_state("main_menu", "deploy", menu)
 	menu.call("_close_deploy")
 	menu.call("_close_mode_select")
-	var opt_panel: Control = menu.get("_options_panel")
-	if opt_panel != null:
-		opt_panel.visible = true
-		await _check_state("main_menu", "options_panel", menu)
-		opt_panel.visible = false
+	# The main menu no longer has an inline options panel: _on_options()
+	# opens the shared settings screen. That screen is covered below.
 	await _free(menu)
 
 	# --- Settings: all six tabs, one screen each ---

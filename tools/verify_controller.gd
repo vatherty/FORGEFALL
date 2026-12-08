@@ -22,6 +22,31 @@
 # pre-existing input_bindings.cfg (if any) is restored at the end.
 extends SceneTree
 
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT persist across frames for an action that is
+# also bound to a joypad AXIS (move_forward/back/left/right). Godot clears the
+# API-pressed strength after ~2 frames, so headless movement tests measured
+# 0.00 m/s and failed. InputEventAction through parse_input_event() persists
+# like a real key press and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
 var _fails := 0
 var _passes := 0
 var _frames := 0
@@ -395,10 +420,10 @@ func _check_keyboard_buy() -> void:
 	# Key F maps to interact (event level), then the simulated press
 	# drives the real Input singleton -> ZombiesMode._process path.
 	_check(_key_event(70).is_action_pressed("interact"), "Key F event -> interact")
-	Input.action_press("interact", 1.0)
+	_press("interact")
 	_check(Input.is_action_just_pressed("interact"), "interact press reads as just-pressed")
 	_zombies.call("_process", 0.016)
-	Input.action_release("interact")
+	_release("interact")
 	_check(_zombies.call("is_door_open", "north_alley") == true,
 		"STEP 0: keyboard F buys the door (not a controller-only path)")
 	_check(_zombies.call("get_points", 0) == 5000 - 750,
@@ -410,10 +435,10 @@ func _check_gamepad_buy() -> void:
 	# Joypad Y maps to interact (event level), then the same
 	# singleton -> _process path buys through the gamepad binding.
 	_check(_joy_button_event(3).is_action_pressed("interact"), "Joypad Y event -> interact")
-	Input.action_press("interact", 1.0)
+	_press("interact")
 	_check(Input.is_action_just_pressed("interact"), "interact press (gamepad leg) reads as just-pressed")
 	_zombies.call("_process", 0.016)
-	Input.action_release("interact")
+	_release("interact")
 	_check(_zombies.call("is_door_open", "south_alley") == true,
 		"gamepad Y buys the door")
 	_check(_zombies.call("get_points", 0) == 4250 - 1000,
@@ -477,14 +502,17 @@ func _check_main_menu_nav_dpad() -> void:
 func _check_main_menu_nav2() -> void:
 	# Options via direct open (focus path), closed via gamepad Back.
 	_menu.call("_on_options")
-	var opts := _menu.get_node_or_null("OptionsPanel") as Control
-	_check(opts != null and opts.visible, "Options panel opens")
+	# The main menu opens the shared settings screen (a CanvasLayer) rather
+	# than an inline OptionsPanel.
+	var opts := _menu.get_node_or_null("SettingsMenu") as CanvasLayer
+	_check(opts != null and opts.visible, "Settings screen opens")
 	var focus := root.get_viewport().gui_get_focus_owner()
 	_check(focus != null and _is_descendant_of(focus, opts),
-		"focus moves inside Options panel")
+		"focus moves inside the settings screen")
 	_push(_joy_button_event(1, true))
 	_push(_joy_button_event(1, false))
-	_check(opts != null and not opts.visible, "gamepad Back closes Options")
+	_check(opts == null or not is_instance_valid(opts) or not opts.visible,
+		"gamepad Back closes the settings screen")
 	focus = root.get_viewport().gui_get_focus_owner()
 	_check(focus != null and focus is Button and focus.name == "OptionsButton",
 		"focus returns to OPTIONS after Back")
@@ -565,31 +593,31 @@ func _check_player_inputs() -> void:
 	# Tool-switch cycles grapple -> jetpack -> portal -> grapple.
 	_player.call("set_allowed_traversal_tools", ["grapple", "jetpack", "portal"])
 	_player.call("set_traversal_tool", "grapple")
-	Input.action_press("tool_switch", 1.0)
+	_press("tool_switch")
 	_player.call("_update_tool_switch")
 	_check(str(_player.call("get_traversal_tool")) == "jetpack", "tool_switch: grapple -> jetpack")
-	Input.action_press("tool_switch", 1.0)
+	_press("tool_switch")
 	_player.call("_update_tool_switch")
 	_check(str(_player.call("get_traversal_tool")) == "portal", "tool_switch: jetpack -> portal")
-	Input.action_press("tool_switch", 1.0)
+	_press("tool_switch")
 	_player.call("_update_tool_switch")
 	_check(str(_player.call("get_traversal_tool")) == "grapple", "tool_switch wraps: portal -> grapple")
-	Input.action_release("tool_switch")
+	_release("tool_switch")
 	# No allowed tools: switch is a no-op (Zombies default).
 	_player.call("set_allowed_traversal_tools", [])
 	_check(str(_player.call("get_traversal_tool")) == "none", "no allowed tools -> tool none")
-	Input.action_press("tool_switch", 1.0)
+	_press("tool_switch")
 	_player.call("_update_tool_switch")
 	_check(str(_player.call("get_traversal_tool")) == "none", "tool_switch no-op with no allowed tools")
-	Input.action_release("tool_switch")
+	_release("tool_switch")
 	# Slide counts as crouch-held.
-	Input.action_press("slide", 1.0)
+	_press("slide")
 	_check(bool(_player.call("_crouch_held")), "slide held reads as crouch-held")
-	Input.action_release("slide")
+	_release("slide")
 	_check(not bool(_player.call("_crouch_held")), "slide released reads as not crouch-held")
-	Input.action_press("crouch", 1.0)
+	_press("crouch")
 	_check(bool(_player.call("_crouch_held")), "crouch held still reads as crouch-held")
-	Input.action_release("crouch")
+	_release("crouch")
 	# Gamepad-look dead zone: below -> 0, full deflection -> 1.
 	_check(is_equal_approx(float(_player.call("_gamepad_axis", 0.1)), 0.0),
 		"gamepad look deadzone swallows 0.1 deflection")

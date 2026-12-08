@@ -242,6 +242,11 @@ var _focus_lost := false
 # fire. The press consumes itself (binding gone at parse) and restores
 # via _input, so the NEXT click fires.
 var _focus_click_pending := false
+## Last frame/value _sync_mouse_mode acted on. _process and the ALWAYS
+## watchdog can both call it in the same frame; the group dispatch and
+## MouseCapture writes only need to happen when the decision changes.
+var _mouse_sync_frame := -1
+var _mouse_sync_blocked := false
 
 # v0.6.1: Forge-menu HUD hiding. While the Forge menu (or the legacy
 # fallback panel) is open, every overlapping HUD node is hidden and its
@@ -722,6 +727,14 @@ func _xp_tag(event_type: String, data: Dictionary) -> String:
 	return event_type.to_upper().replace("_", " ")
 
 
+## Progression level-up -> the existing wave banner ("LEVEL N").
+func _on_level_up(new_level: int, new_unlocks: Array) -> void:
+	var sub := "OPERATOR LEVEL UP"
+	if not new_unlocks.is_empty():
+		sub = "%d NEW UNLOCK%s" % [new_unlocks.size(), "" if new_unlocks.size() == 1 else "S"]
+	announce("LEVEL %d" % new_level, sub)
+
+
 ## Visible XP feed row texts, oldest pool order (probe/verifier helper).
 func xp_feed_texts() -> Array:
 	var out: Array = []
@@ -1055,7 +1068,10 @@ func _build_minimap() -> void:
 	_map_view.size = Vector2i(int(map_size), int(map_size))
 	_map_view.own_world_3d = true
 	_map_view.transparent_bg = false
-	_map_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	# UAV-only widget: start disabled and let _update_uav() switch to
+	# UPDATE_WHEN_VISIBLE while the minimap is actually shown (the old
+	# UPDATE_ALWAYS rendered a 180x180 viewport every frame forever).
+	_map_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_map_container.add_child(_map_view)
 	_map_root = Node3D.new()
 	_map_root.name = "MapRoot"
@@ -1137,6 +1153,11 @@ func _make_triangle_mesh(s: float) -> ArrayMesh:
 
 
 func _build_forge() -> void:
+	# Construction-time read of the static selected_mode is safe: Main
+	# sets GameModeManager.selected_mode in _deploy_prep(), BEFORE the
+	# "systems" deploy stage builds this HUD (_run_deploy order:
+	# map -> player -> systems(HUD) -> ... -> mode), and Main rebuilds
+	# the HUD for every run rather than reusing it across modes.
 	# Gameplay Rework: Forge building exists ONLY in Tower Defense.
 	# The Forge button + panel are not built at all for the new
 	# non-TD modes (TDM / Zombies / MP / puzzles) — ForgeGate would
@@ -1282,6 +1303,10 @@ func _wire_game() -> void:
 	var prog := get_node_or_null("/root/Progression")
 	if prog != null:
 		_connect_safe(prog, "xp_awarded", _on_xp_awarded)
+		# Level-ups reuse the existing banner. xp_changed is deliberately
+		# NOT mirrored into the feed: xp_awarded already prints one row
+		# per XP-paying event, so a second listener would double every row.
+		_connect_safe(prog, "level_up", _on_level_up)
 
 
 func _connect_safe(obj: Object, sig: String, fn: Callable) -> void:
@@ -1326,6 +1351,8 @@ func _on_uav_started(duration: float) -> void:
 	# v0.6.1: never re-show over the Forge menu; restore re-syncs.
 	if _map_frame != null and not _hud_hidden:
 		_map_frame.visible = true
+	if _map_view != null:
+		_map_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	if _uav_label != null and not _hud_hidden:
 		_uav_label.visible = true
 		_uav_label.text = "UAV ACTIVE  %d" % ceili(_uav_remaining)
@@ -1339,6 +1366,8 @@ func _on_uav_ended() -> void:
 	# the stored prev-visibility restores the correct state on close.
 	if _map_frame != null and not _hud_hidden:
 		_map_frame.visible = false
+	if _map_view != null:
+		_map_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if _uav_label != null and not _hud_hidden:
 		_uav_label.visible = false
 
@@ -1384,6 +1413,15 @@ func _update_uav(delta: float) -> void:
 	# v0.6.1: suppressed while the Forge menu is open.
 	if _map_frame != null and not _hud_hidden:
 		_map_frame.visible = _uav_active
+	# Item 10: the SubViewport only renders while the UAV widget is on
+	# screen (UPDATE_WHEN_VISIBLE), and is fully disabled while hidden.
+	if _map_view != null:
+		var want_render := _uav_active and not _hud_hidden
+		var rendering := _map_view.render_target_update_mode != SubViewport.UPDATE_DISABLED
+		if want_render != rendering:
+			_map_view.render_target_update_mode = (
+				SubViewport.UPDATE_WHEN_VISIBLE if want_render
+				else SubViewport.UPDATE_DISABLED)
 
 
 func _bind_player_deferred() -> void:
@@ -1698,7 +1736,12 @@ func refresh_topbar() -> void:
 	if GameModeManager.live_mode == "tdm":
 		var alpha := 0
 		var bravo := 0
-		var limit := BotTDM.SCORE_LIMIT
+		# Default mirrors BotTDM.SCORE_LIMIT without referencing the
+		# BotTDM class: game_mode.gd loads bot_tdm.gd at RUNTIME on
+		# purpose (see GameModeManager.start), and a top-level reference
+		# here would make the HUD unparseable whenever that script is
+		# mid-landing/broken. The live value comes from the match state.
+		var limit := 25
 		var tdm := get_tree().get_first_node_in_group("bot_tdm")
 		if tdm != null and tdm.has_method("get_state"):
 			var st: Dictionary = tdm.call("get_state")
@@ -2415,6 +2458,15 @@ func _sync_mouse_mode() -> void:
 	# the game with no pause UI to click.
 	_sync_pause_menu_visibility()
 	var blocked := _focus_lost or _pause_open() or _forge_open_or_ui()
+	# Both HUD._process and the ALWAYS watchdog call this each frame.
+	# Only act when the decision actually changes (or the first time in
+	# a frame), so the touch_controls group dispatch and the MouseCapture
+	# writes are not repeated for an unchanged state.
+	var frame := Engine.get_process_frames()
+	if frame == _mouse_sync_frame and blocked == _mouse_sync_blocked:
+		return
+	_mouse_sync_frame = frame
+	_mouse_sync_blocked = blocked
 	get_tree().call_group("touch_controls", "set_menu_open", blocked)
 	if blocked:
 		MouseCapture.set_menu()

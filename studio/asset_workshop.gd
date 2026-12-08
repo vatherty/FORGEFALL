@@ -60,9 +60,8 @@ func _ready() -> void:
 	_check_recovery()
 
 func _build_ui() -> void:
-	var studio_theme := Theme.new()
-	studio_theme.default_font_size = 16
-	theme = studio_theme
+	# Skin comes from the project theme (res://studio_theme.tres, built by
+	# build_theme.gd); no local theme override here.
 	var root := VBoxContainer.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(root)

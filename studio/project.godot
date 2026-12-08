@@ -14,13 +14,20 @@ config/name="Forgefall Studio"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.7")
 
+[gui]
+
+theme/custom="res://studio_theme.tres"
+
 [display]
 
 window/size/viewport_width=1280
 window/size/viewport_height=800
+window/size/mode=3
 window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
 
 [rendering]
 
+environment/defaults/default_clear_color=Color(0.117647, 0.117647, 0.117647, 1)
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"

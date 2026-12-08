@@ -86,6 +86,20 @@ func can_undo() -> bool:
 func can_redo() -> bool:
 	return not _future.is_empty()
 
+# Read-only introspection for surfaces that report history state without
+# mutating it (the MCP undo/redo tools and studio_get_state).
+func undo_label() -> String:
+	return str(_past[-1].get("name", "")) if not _past.is_empty() else ""
+
+func redo_label() -> String:
+	return str(_future[-1].get("name", "")) if not _future.is_empty() else ""
+
+func undo_depth() -> int:
+	return _past.size()
+
+func redo_depth() -> int:
+	return _future.size()
+
 func to_dict() -> Dictionary:
 	return {"past": _past.duplicate(true), "future": _future.duplicate(true)}
 

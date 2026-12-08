@@ -24,6 +24,31 @@
 # Exit 0 = all checks pass; any FAIL prints and exits 1.
 extends SceneTree
 
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT persist across frames for an action that is
+# also bound to a joypad AXIS (move_forward/back/left/right). Godot clears the
+# API-pressed strength after ~2 frames, so headless movement tests measured
+# 0.00 m/s and failed. InputEventAction through parse_input_event() persists
+# like a real key press and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
 var _fails := 0
 var _passes := 0
 var _player: Node = null
@@ -41,7 +66,7 @@ func _check(cond: bool, label: String) -> void:
 func _release_all() -> void:
 	for a in ["move_forward", "move_back", "move_left", "move_right",
 			"sprint", "crouch", "jump", "ads"]:
-		Input.action_release(a)
+		_release(a)
 
 
 func _hs() -> float:
@@ -77,7 +102,7 @@ func _land_case(hs: float, fall_v: float, vel_dir: Vector3, inputs: Array) -> Ar
 	_player.set("_sliding", false)
 	_player.set("_crouching", false)
 	for inp in inputs:
-		Input.action_press(inp)
+		_press(inp)
 	var air_frames := 0
 	var samples: Array = []
 	var frames := 0
@@ -116,8 +141,8 @@ func _grounded_sprint_speed() -> float:
 	_player.call("_end_wallrun")
 	_player.set("_sliding", false)
 	_player.set("_crouching", false)
-	Input.action_press("move_forward")
-	Input.action_press("sprint")
+	_press("move_forward")
+	_press("sprint")
 	var window: Array = []
 	var frames := 0
 	var ref := 0.0

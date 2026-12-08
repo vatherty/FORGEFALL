@@ -158,6 +158,9 @@ func _ready() -> void:
 	_button(column, "RESET GAME SETTINGS", _reset)
 	get_viewport().size_changed.connect(_layout)
 	UiScale.prepare_menu(self)
+	# Controller/keyboard entry: focus the first control so gamepad
+	# navigation works immediately, without needing a mouse.
+	InputBindings.grab_first_focus(_panel)
 	_layout.call_deferred()
 
 ## EFFECTS tab one-screen fit (2026-12-02): the six effect toggles
@@ -367,6 +370,9 @@ func _input(event: InputEvent) -> void:
 
 func _close() -> void:
 	_key.clear()
+	# Hide synchronously: queue_free() is deferred, and callers (the menu's
+	# focus return, controller tests) read visibility in the SAME frame.
+	visible = false
 	closed.emit()
 	queue_free()
 

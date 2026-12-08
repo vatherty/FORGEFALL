@@ -387,6 +387,20 @@ func add_look(relative: Vector2) -> void:
 	head.rotation.x = _pitch
 
 
+## RAW look (radians) for internal writers whose value is already a camera
+## rotation — e.g. WeaponBase's recoil recovery replaying banked kick debt.
+## Same _dead guard and pitch clamp as add_look(), but NO sensitivity / ADS
+## zoom scaling (and the kernel/panel look inversion still applies).
+## Real player input keeps using add_look().
+func add_look_raw(relative: Vector2) -> void:
+	if _dead:
+		return
+	rotate_y(-relative.x)
+	_pitch = clampf(_pitch - relative.y * (-1.0 if invert_y else 1.0),
+			-deg_to_rad(PITCH_LIMIT_DEG), deg_to_rad(PITCH_LIMIT_DEG))
+	head.rotation.x = _pitch
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	# Desktop fallback: captured mouse drives the same add_look path the
 	# touch worker uses. Mouse reports pixels -> convert to radians here.
@@ -702,7 +716,10 @@ func _update_wallrun(delta: float, wish: Vector3) -> void:
 			if contact:
 				_wall_normal = normal
 				_wall_contact_grace = 0.08
-		else:
+		# Item 8: the grace must decay whenever there is NO CONTACT — a ray
+		# that hits a lip / floor / corner (normal fails the test) is not a
+		# wall, so it must not keep the stale normal alive for the full grace.
+		if not contact:
 			_wall_contact_grace = maxf(0.0, _wall_contact_grace - delta)
 		# BB-3: wish flicker grace — a one-frame input dip (analog stick
 		# noise at the deadzone edge) used to end the run AND set the
@@ -1083,11 +1100,17 @@ func _update_jetpack(delta: float) -> void:
 	if _wallrunning or grapple.is_active():
 		return
 	if _jetpack_latched:
-		# Latch clears when jump is released (or on landing, above).
+		# Latch clears when jump is released (or on landing, above). Item 7:
+		# reset the per-burst burn too, or every re-press after the first
+		# 2.5 s burst gives one tick and latches again.
 		if not Input.is_action_pressed("jump"):
 			_jetpack_latched = false
+			_jetpack_burn = 0.0
 		return
 	if not Input.is_action_pressed("jump"):
+		# Item 7: released before the latch — the next press starts a fresh
+		# burst rather than resuming the old burn timer.
+		_jetpack_burn = 0.0
 		return
 	if _jetpack_fuel <= 0.0:
 		return

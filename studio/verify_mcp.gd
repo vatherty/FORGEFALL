@@ -1,4 +1,7 @@
 extends SceneTree
+
+# Bearer token for this run (the MCP server now requires auth).
+var _mcp_token := ""
 ## verify_mcp.gd — Studio as an MCP server (mcp_server.gd + studio.gd toggle).
 ##
 ## Opens the real Studio editor, creates a map with one block, enables the
@@ -43,6 +46,8 @@ func _run() -> void:
 	# Enable through the same path (and port setting) as the toolbar button.
 	editor.settings.set_value("workspace", "mcp_port", TEST_PORT)
 	editor._toggle_mcp_server()
+	if editor.mcp_server != null:
+		_mcp_token = editor.mcp_server.token()
 	_check(editor.mcp_server != null and editor.mcp_server.is_running(), "MCP server running after toggle on port %d" % TEST_PORT)
 	if editor.mcp_server == null or not editor.mcp_server.is_running():
 		quit(1)
@@ -73,7 +78,7 @@ func _run() -> void:
 	for tool in tools:
 		if tool is Dictionary:
 			names.append(str(tool.get("name", "")))
-	for expected in ["studio_get_state", "studio_list_instances", "studio_get_map", "studio_apply_actions", "studio_capture_view", "studio_save"]:
+	for expected in ["studio_get_state", "studio_list_instances", "studio_get_map", "studio_apply_actions", "studio_capture_view", "studio_save", "studio_get_selection", "studio_get_instance", "studio_select", "studio_undo", "studio_redo", "studio_list_catalog", "studio_capture_at", "studio_publish_map", "studio_open_map", "studio_new_map", "studio_workshop_open", "studio_workshop_get", "studio_workshop_apply", "studio_workshop_undo", "studio_workshop_redo", "studio_workshop_save", "studio_workshop_close", "studio_workshop_create", "studio_workshop_publish"]:
 		_check(names.has(expected), "tools/list includes " + expected)
 
 	# studio_get_state.
@@ -126,6 +131,8 @@ func _run() -> void:
 
 	# Toggle off through the same path.
 	editor._toggle_mcp_server()
+	if editor.mcp_server != null:
+		_mcp_token = editor.mcp_server.token()
 	_check(not editor.mcp_server.is_running(), "MCP server stopped after second toggle")
 
 	if failures == 0:
@@ -156,7 +163,8 @@ func _request(method: HTTPClient.Method, path: String, body: String) -> Dictiona
 			return {"status": -2, "json": null}
 	if client.get_status() != HTTPClient.STATUS_CONNECTED:
 		return {"status": -3, "json": null}
-	var headers := ["Content-Type: application/json", "Accept: application/json"]
+	var headers := ["Content-Type: application/json", "Accept: application/json",
+		"Authorization: Bearer " + _mcp_token]
 	if client.request(method, path, headers, body) != OK:
 		return {"status": -4, "json": null}
 	while client.get_status() == HTTPClient.STATUS_REQUESTING:

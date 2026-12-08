@@ -59,6 +59,10 @@ signal local_remove_detected(instance_id: int)
 signal local_update_detected(entry: Dictionary)
 
 const MAX_ENTRIES := 64
+## Client-side provisional queue cap. A hostile peer cannot grow it (and
+## its collidable nodes) without bound; the oldest pending build is
+## dropped + freed when the cap is hit.
+const MAX_PROVISIONAL := 32
 const ARENA_LIMIT := 200.0
 const POLL_INTERVAL := 0.1
 const POS_EPSILON := 0.02
@@ -83,6 +87,7 @@ var spawn_handler: Callable = Callable()
 var _entries: Dictionary = {}  # instance_id (int) -> entry (with "node")
 var _provisional: Array = []  # {entry: Dictionary, node: Node} awaiting host ack
 var _next_id := 1
+var _next_ref := 1  # client-side provisional handle echoed by the host
 var _poll_t := 0.0
 var _builder_script: GDScript = null
 var _forge_gate_script: GDScript = null  # runtime load (see _forge_allowed)
@@ -198,6 +203,24 @@ static func _is_valid_preset(preset_id: String) -> bool:
 	return false
 
 
+## Type-safe numeric coercion for wire specs: only int/float scalars are
+## converted; anything else (Dictionary/Array/Vector/NaN) -> fallback.
+static func _safe_float(value: Variant, fallback: float) -> float:
+	if value is int or value is float:
+		var f := float(value)
+		if is_finite(f):
+			return f
+	return fallback
+
+
+static func _safe_int_clamped(value: Variant, fallback: int, lo: int, hi: int) -> int:
+	if value is int or value is float:
+		var f := float(value)
+		if is_finite(f):
+			return clampi(int(f), lo, hi)
+	return clampi(fallback, lo, hi)
+
+
 ## Sanitized rebuild spec for an entry: preset-consistent params, position
 ## forced to the entry position. Returns {} when the spec cannot be made
 ## consistent with the preset (unknown preset -> ignored, never crash).
@@ -215,12 +238,22 @@ static func sanitize_spec(spec: Dictionary, preset_id: String, pos: Vector3) -> 
 	if preset_id.begins_with("cover:"):
 		out["target"] = "cover"
 		params["shape"] = preset_id.substr("cover:".length())
-		var sv: Array = params.get("size_voxels", [])
+		# A malformed packet may carry ANY type here. Type-check before
+		# converting: `var sv: Array = params.get(...)` aborted the whole
+		# handler on a non-Array, error-spamming the host.
+		var raw_sv: Variant = params.get("size_voxels", [])
+		var sv: Array = raw_sv if raw_sv is Array else []
 		var fixed: Array = []
 		for i in range(3):
-			fixed.append(clampi(int(sv[i]), 1, 12) if i < sv.size() else 4)
+			fixed.append(_safe_int_clamped(sv[i], 4, 1, 12) if i < sv.size() else 4)
 		params["size_voxels"] = fixed
-		params["hp"] = clampf(float(params.get("hp", 200.0)), 50.0, 500.0)
+		var raw_hp: Variant = params.get("hp", 200.0)
+		var hp := 200.0
+		if raw_hp is int or raw_hp is float:
+			var h := float(raw_hp)
+			if is_finite(h):
+				hp = h
+		params["hp"] = clampf(hp, 50.0, 500.0)
 		var prop := str(params.get("property", "standard"))
 		params["property"] = prop if prop in PROPERTIES else "standard"
 		params["position"] = [pos.x, pos.y, pos.z]
@@ -234,7 +267,8 @@ static func sanitize_spec(spec: Dictionary, preset_id: String, pos: Vector3) -> 
 		return out
 	if preset_id == "turret":
 		out["target"] = "turret"
-		params["duration_sec"] = clampf(float(params.get("duration_sec", 45.0)), 5.0, 120.0)
+		params["duration_sec"] = clampf(
+			_safe_float(params.get("duration_sec", 45.0), 45.0), 5.0, 120.0)
 		var at := str(params.get("ammo_type", "standard"))
 		params["ammo_type"] = at if at in AMMO_TYPES else "standard"
 		params["position"] = [pos.x, pos.y, pos.z]
@@ -535,16 +569,48 @@ func notify_local_placed(node: Node, spec: Dictionary) -> Dictionary:
 	var clean_spec := sanitize_spec(spec, preset_id, pos)
 	if clean_spec.is_empty():
 		return {}
+	var ref := _next_ref
+	_next_ref += 1
 	var entry := {
 		"instance_id": 0, "preset_id": preset_id,
 		"owner": _resolve_local_id(), "pos": pos, "rot": rot,
-		"spec": clean_spec,
+		"spec": clean_spec, "ref": ref,
 	}
 	node.set_meta("forge_pending", true)
 	node.set_meta("forge_preset_id", preset_id)
 	node.set_meta("forge_spec", clean_spec)
+	node.set_meta("forge_ref", ref)
 	_provisional.append({"entry": entry, "node": node})
+	# Bound the queue: drop + free the OLDEST pending build (never leak a
+	# collidable node just because the host is slow or hostile).
+	while _provisional.size() > MAX_PROVISIONAL:
+		var oldest: Dictionary = _provisional.pop_front()
+		var oldest_node: Variant = oldest.get("node")
+		if oldest_node is Node and is_instance_valid(oldest_node):
+			if (oldest_node as Node).has_meta("forge_pending"):
+				(oldest_node as Node).remove_meta("forge_pending")
+			(oldest_node as Node).queue_free()
 	return wire_entry(entry)
+
+
+## Host -> placing client: the placement was refused. Drop the matching
+## provisional node (identified by the ref echoed through the wire).
+func reject_provisional(ref: int) -> bool:
+	if ref == 0:
+		return false
+	for i in range(_provisional.size() - 1, -1, -1):
+		var prov: Dictionary = _provisional[i]
+		var pentry: Dictionary = prov["entry"]
+		if int(pentry.get("ref", 0)) != ref:
+			continue
+		_provisional.remove_at(i)
+		var pnode: Variant = prov.get("node")
+		if pnode is Node and is_instance_valid(pnode):
+			if (pnode as Node).has_meta("forge_pending"):
+				(pnode as Node).remove_meta("forge_pending")
+			(pnode as Node).queue_free()
+		return true
+	return false
 
 
 # --- spawning --------------------------------------------------------------------

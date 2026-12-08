@@ -134,6 +134,18 @@ const MENU_NAV: Dictionary = {
 	"ui_focus_prev": {"type": "joy_button", "button_index": 9},   # LB
 }
 
+## TD Ready gate (Colin 2026-12-04): starting a Tower Defense wave is
+## R3 ONLY — a dedicated, non-rebindable action on the joypad
+## right-stick click (JOY_BUTTON_RIGHT_STICK = 8), guaranteed by
+## ensure_loaded() like the menu-nav events above. It deliberately has
+## NO keyboard event and is NOT ui_accept: ui_accept is Enter / pad A,
+## and pad A is also Jump, so every menu confirmation and every jump
+## used to leak into the Ready gate and start the wave early. The only
+## other wave-start path is a deliberate mouse/touch click on the
+## on-screen Ready button itself.
+const TD_START_WAVE_ACTION := "td_start_wave"
+const TD_START_WAVE_EVENT: Dictionary = {"type": "joy_button", "button_index": 8}  # R3
+
 ## Intentional shares (see header). Pairs inside one group may share an
 ## event without the conflict resolver stripping it. The menu pairs
 ## (jump/ui_accept, crouch-or-slide/ui_cancel) are contextual: A is Jump
@@ -212,6 +224,7 @@ static func ensure_loaded() -> void:
 				prim[kind] = (ev_dict as Dictionary).duplicate(true)
 		_primary[action] = prim
 	_ensure_menu_nav()
+	_ensure_td_start_wave()
 	_apply_deadzone()
 	_load_saved()
 
@@ -545,6 +558,12 @@ static func _ensure_menu_nav() -> void:
 				_ensure_event(action, ev_dict as Dictionary)
 		elif spec is Dictionary:
 			_ensure_event(action, spec as Dictionary)
+
+
+static func _ensure_td_start_wave() -> void:
+	if not InputMap.has_action(TD_START_WAVE_ACTION):
+		InputMap.add_action(TD_START_WAVE_ACTION)
+	_ensure_event(TD_START_WAVE_ACTION, TD_START_WAVE_EVENT)
 
 
 static func _apply_deadzone() -> void:

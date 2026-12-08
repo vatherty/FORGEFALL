@@ -42,13 +42,21 @@
 # back to ar7/p9; unrecoverable entries dropped; empty result -> defaults).
 # Never crashes on an old/missing file. Loads never auto-save over a
 # corrupt file; the next successful mutation saves the sanitized state.
+# The save is written atomically by SaveFile and carries "version"; a save
+# from a NEWER build warns and keeps its unknown fields instead of being
+# relabelled or discarded.
 extends Node
+
+const SaveFile = preload("res://scripts/core/save_file.gd")
 
 signal loadouts_changed
 signal active_changed(active_name: String)
 
 const SAVE_PATH := "user://loadouts.json"
 const SAVE_VERSION := 1
+## Top-level keys this build owns. Keys from a NEWER save are carried
+## through untouched (see _load/_save).
+const KNOWN_SAVE_KEYS := ["version", "active", "loadouts"]
 const DEFAULT_MAX_SLOTS := 5
 const MAX_NAME_LEN := 24
 const FALLBACK_PRIMARY := "ar7"
@@ -56,11 +64,12 @@ const FALLBACK_SECONDARY := "p9"
 const DEFAULT_TRAVERSAL := "grapple"
 ## Traversal tool ids (Gameplay Rework). Mirrors TowerDefenseSetup.TOOLS
 ## and player.gd's enforcement ids: "portal", NOT "portal_gun".
-const TRAVERSAL_TOOLS: Array[String] = ["grapple", "jetpack", "portal"]
+const TRAVERSAL_TOOLS: Array[String] = ["grapple", "jetpack", "portal", "none"]
 const TRAVERSAL_NAMES := {
 	"grapple": "Grapple Hook",
 	"jetpack": "Jetpack",
 	"portal": "Portal Gun",
+	"none": "None",
 }
 
 ## The 5 base presets. Names + weapon ids mirror WeaponManager.LOADOUTS
@@ -123,6 +132,10 @@ var _loadouts: Array[Dictionary] = []
 var _active_name: String = ""
 var _arsenal_script: GDScript = null
 var _arsenal_checked: bool = false
+## Version written on the next save (kept when the loaded save is newer).
+var _save_version: int = SAVE_VERSION
+## Unknown top-level keys from a newer save, carried through unchanged.
+var _extra_fields: Dictionary = {}
 
 
 func _ready() -> void:
@@ -378,10 +391,13 @@ func rename_loadout(old_name: String, new_name: String) -> bool:
 
 
 ## Deletes a loadout. Refuses to delete the last one (the game always has
-## at least one loadout). Deleting the active loadout moves active to the
-## first remaining entry.
+## at least one loadout) and the 5 seeded presets (permanent; the system
+## re-seeds them only on a missing/corrupt file). Deleting the active
+## loadout moves active to the first remaining entry.
 func delete_loadout(loadout_name: String) -> bool:
 	if _loadouts.size() <= 1:
+		return false
+	if _is_seeded_name(loadout_name):
 		return false
 	for i: int in range(_loadouts.size()):
 		var entry: Dictionary = _loadouts[i]
@@ -434,6 +450,8 @@ func apply_active_to(wm: Node) -> bool:
 ## Test/support hook: restore the 5 base presets + first active.
 func reset_to_defaults() -> void:
 	_seed_defaults()
+	_save_version = SAVE_VERSION
+	_extra_fields = {}
 	_save()
 	loadouts_changed.emit()
 	active_changed.emit(_active_name)
@@ -471,35 +489,43 @@ func _seed_defaults() -> void:
 
 
 func _load() -> void:
-	if not FileAccess.file_exists(SAVE_PATH):
-		_seed_defaults()
-		_save()
-		return
-	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
-		_seed_defaults()
-		return
-	var text: String = f.get_as_text()
-	f.close()
-	var parsed: Variant = JSON.parse_string(text)
+	_save_version = SAVE_VERSION
+	_extra_fields = {}
+	var data: Dictionary = SaveFile.read_json(SAVE_PATH)
 	var raw_list: Array = []
 	var raw_active: String = ""
-	if parsed is Dictionary:
-		var d: Dictionary = parsed as Dictionary
-		if d.get("loadouts") is Array:
-			raw_list = d.get("loadouts") as Array
-		raw_active = str(d.get("active", ""))
-	elif parsed is Array:
-		# Legacy shape: bare array of loadout entries.
-		raw_list = parsed as Array
+	if data.is_empty():
+		# Legacy shape (bare array of entries) predates the versioned
+		# dictionary; SaveFile.read_json only returns objects. Preserve
+		# those saves by reading the array directly.
+		var legacy: Variant = _read_legacy_array(SAVE_PATH)
+		if legacy is Array:
+			raw_list = legacy as Array
+		elif not FileAccess.file_exists(SAVE_PATH):
+			_seed_defaults()
+			_save()
+			return
+		else:
+			# Corrupt JSON / wrong top-level type -> defaults, in memory only.
+			_seed_defaults()
+			return
 	else:
-		# Corrupt JSON / wrong top-level type -> defaults, in memory only.
-		_seed_defaults()
-		return
+		var stored_version := int(data.get("version", 0))
+		if stored_version > SAVE_VERSION:
+			push_warning("Loadouts: save version %d is newer than this build (%d) — loading known fields and preserving the rest." % [stored_version, SAVE_VERSION])
+			_save_version = stored_version
+			for key in data.keys():
+				if not KNOWN_SAVE_KEYS.has(str(key)):
+					_extra_fields[str(key)] = data[key]
+		else:
+			data = _migrate(data, stored_version)
+		if data.get("loadouts") is Array:
+			raw_list = data.get("loadouts") as Array
+		raw_active = str(data.get("active", ""))
 	var seen: Dictionary = {}
 	var cleaned: Array[Dictionary] = []
 	for raw: Variant in raw_list:
-		var entry: Dictionary = _sanitize_entry(raw)
+		var entry: Dictionary = _sanitize_entry(raw, _save_version > SAVE_VERSION)
 		if entry.is_empty():
 			continue
 		var key: String = str(entry.get("name", "")).to_lower()
@@ -520,9 +546,36 @@ func _load() -> void:
 		_active_name = str(_loadouts[0].get("name", ""))
 
 
+## Explicit migration switch. v0 = pre-version saves; v1 = current shape.
+func _migrate(data: Dictionary, from_version: int) -> Dictionary:
+	match from_version:
+		0:
+			pass
+		1:
+			pass
+		_:
+			pass
+	return data
+
+
+## Read a legacy bare-array save. Returns null when the file is missing or
+## is not a JSON array (the normal path never writes arrays any more).
+func _read_legacy_array(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	return parsed if parsed is Array else null
+
+
 ## One entry -> sanitized entry, or {} when unrecoverable. Unknown weapon
 ## ids fall back (never drop a named loadout for a stale weapon id).
-func _sanitize_entry(raw: Variant) -> Dictionary:
+## `preserve_extra` keeps fields this build does not know about (a save
+## written by a newer build) instead of dropping them on the next save.
+func _sanitize_entry(raw: Variant, preserve_extra: bool = false) -> Dictionary:
 	if not (raw is Dictionary):
 		return {}
 	var d: Dictionary = raw as Dictionary
@@ -535,17 +588,24 @@ func _sanitize_entry(raw: Variant) -> Dictionary:
 	var secondary: String = str(d.get("secondary", ""))
 	if not _has_weapon(secondary):
 		secondary = FALLBACK_SECONDARY
-	var out: Dictionary = {
-		"name": clean_name,
-		"primary": primary,
-		"secondary": secondary,
-		"forge_preset": str(d.get("forge_preset", "")),
-		"traversal": _sanitize_traversal(str(d.get("traversal", DEFAULT_TRAVERSAL))),
-	}
+	var out: Dictionary = d.duplicate(true) if preserve_extra else {}
+	out["name"] = clean_name
+	out["primary"] = primary
+	out["secondary"] = secondary
+	out["forge_preset"] = str(d.get("forge_preset", ""))
+	out["traversal"] = _sanitize_traversal(str(d.get("traversal", DEFAULT_TRAVERSAL)))
 	return out
 
 
-## Traversal ids outside the known three sanitize to the default —
+## True for the 5 permanent seeded preset names.
+func _is_seeded_name(loadout_name: String) -> bool:
+	for entry: Dictionary in DEFAULT_LOADOUTS:
+		if str(entry.get("name", "")) == loadout_name:
+			return true
+	return false
+
+
+## Traversal ids outside the known set sanitize to the default —
 ## except the legacy "portal_gun" id, which migrates to the canonical
 ## "portal" so older saves keep their Portal Gun choice instead of
 ## silently dropping to grapple.
@@ -558,17 +618,13 @@ func _sanitize_traversal(raw: String) -> String:
 
 
 func _save() -> bool:
-	var data: Dictionary = {
-		"version": SAVE_VERSION,
-		"active": _active_name,
-		"loadouts": _loadouts,
-	}
-	var f: FileAccess = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if f == null:
+	var data: Dictionary = _extra_fields.duplicate(true)
+	data["version"] = _save_version
+	data["active"] = _active_name
+	data["loadouts"] = _loadouts
+	if not SaveFile.write_json(SAVE_PATH, data):
 		push_warning("FORGEFALL Loadouts: could not write %s" % SAVE_PATH)
 		return false
-	f.store_string(JSON.stringify(data))
-	f.close()
 	return true
 
 

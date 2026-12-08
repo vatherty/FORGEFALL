@@ -28,12 +28,15 @@ enum State { DISABLED, IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, READY
 const PLUGIN_NAME := "ForgeUpdater"
 const VERSION_JSON_PATH := "/version.json"
 const APK_FILENAME := "forgefall-update.apk"
+const UpdateIntegrity = preload("res://scripts/core/update_integrity.gd")
 
 var state: int = State.DISABLED
 var remote_version_code := -1
 var remote_version_name := ""
 var remote_changelog := ""
 var remote_apk_url := ""
+## SHA-256 the downloaded APK must match before the installer is handed it.
+var remote_apk_sha256 := ""
 var last_error := ""
 
 var _check_http: HTTPRequest
@@ -155,6 +158,14 @@ func install_update() -> void:
 			notice.emit("Downloaded file missing — please retry the download.")
 			_set_state(State.AVAILABLE)
 			return
+		# Re-verify immediately before handing the file to PackageInstaller.
+		if not UpdateIntegrity.verify_file(_apk_path, remote_apk_sha256):
+			_cleanup_partial()
+			_ensure_dialog()
+			_dialog.show_error("The update package changed or failed verification. Please download it again.")
+			notice.emit("Update verification failed — please download it again.")
+			_set_state(State.AVAILABLE)
+			return
 		p.call("installApk", _apk_path)
 		_ensure_dialog()
 		_dialog.show_installing("Handing the update to Android…")
@@ -246,8 +257,20 @@ func _on_version_completed(result: int, response_code: int, _headers: PackedStri
 	remote_version_name = str(d.get("version_name", ""))
 	remote_changelog = str(d.get("changelog", ""))
 	remote_apk_url = str(d.get("apk_url", ""))
+	remote_apk_sha256 = str(d.get("apk_sha256", ""))
 	if remote_version_code <= 0 or remote_apk_url.is_empty():
 		_fail("Update check unavailable (bad version file).", _manual)
+		return
+	# Same integrity contract as the PC updater: https on an allowlisted
+	# host, and a SHA-256 that the downloaded APK must match. Android's
+	# PackageInstaller re-checks the signing certificate, but the hash is
+	# what stops a corrupt or swapped download before it reaches it.
+	if not UpdateIntegrity.is_allowed_url(remote_apk_url,
+			UpdateIntegrity.allowed_hosts(Tuning.UPDATE_BASE_URL)):
+		_fail("Update check unavailable (APK URL is not https on an allowed host).", _manual)
+		return
+	if not UpdateIntegrity.is_sha256_hex(remote_apk_sha256):
+		_fail("Update check unavailable (version file has no APK SHA-256).", _manual)
 		return
 	if remote_version_code > installed_version_code():
 		_set_state(State.AVAILABLE)
@@ -271,10 +294,18 @@ func _on_download_completed(result: int, response_code: int, _headers: PackedStr
 	if not FileAccess.file_exists(_apk_path):
 		_fail("Download finished but the file is missing.", true)
 		return
+	# INTEGRITY GATE: a corrupt or swapped APK is deleted before the
+	# installer ever sees it.
+	if not UpdateIntegrity.verify_file(_apk_path, remote_apk_sha256):
+		var got := UpdateIntegrity.file_sha256(_apk_path)
+		_cleanup_partial()
+		_fail("Update failed its integrity check (expected %s…, got %s…). "
+				% [remote_apk_sha256.substr(0, 12), got.substr(0, 12)], true)
+		return
 	_set_state(State.READY)
 	_ensure_dialog()
 	_dialog.show_ready(has_plugin())
-	notice.emit("Update downloaded — ready to install.")
+	notice.emit("Update downloaded — verified and ready to install.")
 
 
 func _fail(msg: String, manual: bool) -> void:

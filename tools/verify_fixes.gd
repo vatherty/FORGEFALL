@@ -11,6 +11,31 @@
 # Exit 0 = all checks pass; any FAIL prints and exits 1.
 extends SceneTree
 
+# --- synthetic input -------------------------------------------------------
+# Input.action_press() does NOT persist across frames for an action that is
+# also bound to a joypad AXIS (move_forward/back/left/right). Godot clears the
+# API-pressed strength after ~2 frames, so headless movement tests measured
+# 0.00 m/s and failed. InputEventAction through parse_input_event() persists
+# like a real key press and is binding-agnostic.
+func _press(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	ev.strength = 1.0
+	Input.parse_input_event(ev)
+	# Deliver now: parse_input_event queues for next frame, so a check of
+	# is_action_just_pressed() in the SAME frame would read false.
+	Input.flush_buffered_events()
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	ev.strength = 0.0
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
 var _fails := 0
 var _frames := 0
 var _phase := 0
@@ -63,7 +88,7 @@ func _process(_delta: float) -> bool:
 			_player.position = Vector3(0.0, 2.0, 5.0)
 			_player.velocity = Vector3(0.0, 0.0, -7.0)
 			_player.rotation = Vector3.ZERO
-			Input.action_press("move_forward", 1.0)
+			_press("move_forward")
 			_phase = 3
 			_frames = 0
 		3:
@@ -71,7 +96,7 @@ func _process(_delta: float) -> bool:
 				return false
 			_check(_player.get("_wallrunning") == true,
 				"wall-run triggers beside a wall without sprint held")
-			Input.action_release("move_forward")
+			_release("move_forward")
 			_player.call("_end_wallrun")
 			# The merged wall-run blocks SAME-WALL reattachment until
 			# landing / a different wall (intentional, covered by
@@ -87,7 +112,7 @@ func _process(_delta: float) -> bool:
 			_player.position = Vector3(-1.0, 2.0, 0.0)
 			_player.velocity = Vector3(7.0, 0.0, 0.0)
 			_player.rotation = Vector3(0, -PI / 2.0, 0)
-			Input.action_press("move_forward", 1.0)
+			_press("move_forward")
 			_phase = 4
 			_frames = 0
 		4:
@@ -95,7 +120,7 @@ func _process(_delta: float) -> bool:
 				return false
 			_check(_player.get("_wallrunning") == true,
 				"wall-run triggers on a head-on approach (forward ray)")
-			Input.action_release("move_forward")
+			_release("move_forward")
 			_player.call("_end_wallrun")
 			_phase = 5
 		5:

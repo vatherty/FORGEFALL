@@ -60,7 +60,8 @@ func _spawn(a: Vector3, b: Vector3, color: Color) -> void:
 	if not _free.is_empty():
 		idx = _free.pop_back()
 	else:
-		# Pool exhausted: steal the oldest active tracer.
+		# Pool exhausted: steal the oldest active tracer. It stays OUT of
+		# the free list until it is genuinely released below / on expiry.
 		var oldest := 0
 		for i in _tracers.size():
 			if _life[i] < _life[oldest]:
@@ -70,7 +71,13 @@ func _spawn(a: Vector3, b: Vector3, color: Color) -> void:
 	var d: Vector3 = b - a
 	var dist := d.length()
 	if dist < 0.05:
-		_free.append(idx)
+		# Item 11: release the slot EXACTLY once. An index is only in _free
+		# when it is idle, so the membership check makes a double release
+		# (steal + degenerate segment, then expiry) impossible.
+		if idx not in _free:
+			t.visible = false
+			_life[idx] = 0.0
+			_free.append(idx)
 		return
 	t.global_position = a + d * 0.5
 	var up := Vector3.UP

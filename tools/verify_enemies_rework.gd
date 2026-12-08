@@ -321,10 +321,12 @@ func _test_bulwark(arena: Node3D, dummy: DummyPlayer) -> void:
 	_check(is_equal_approx(hp0 - float(b.get("hp")), 25.0), "bulwark: frontal body shot shielded to 25%%")
 	b.call("take_damage", 100.0, Vector3(0, 0.5, 2), false)  # rear body
 	_check(is_equal_approx(hp0 - 25.0 - float(b.get("hp")), 100.0), "bulwark: rear shot deals full damage")
-	# Frontal headshot: bypasses the shield (full damage) AND takes the
-	# base x2 headshot multiplier: 40 -> 80.
+	# Frontal headshot: bypasses the shield and takes the RAW damage — the
+	# headshot multiplier is owned by the WEAPON (WeaponBase.headshot_mult,
+	# applied before take_damage), so a direct take_damage(40, ..., true)
+	# here deals 40, not 80.
 	b.call("take_damage", 40.0, Vector3(0, 0.5, -2), true)  # frontal headshot
-	_check(is_equal_approx(hp0 - 25.0 - 100.0 - float(b.get("hp")), 80.0), "bulwark: headshot bypasses the shield (40 -> 80)")
+	_check(is_equal_approx(hp0 - 25.0 - 100.0 - float(b.get("hp")), 40.0), "bulwark: headshot bypasses the shield (40 -> 40; weapon owns the x2)")
 	b.free()
 	# Bash: close-in player triggers the telegraphed bash.
 	var b2 := _make_enemy(_Bulwark, arena, Vector3(0, 0.5, 0))

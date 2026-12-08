@@ -68,10 +68,15 @@ func _debris_colors() -> Array:
 	return [Color(0.5, 0.65, 0.8), Color(0.14, 0.15, 0.16), Color(0.4, 1.0, 0.3)]
 
 
-func take_damage(amount: float, hit_position: Vector3, is_headshot: bool, attacker: Node = null) -> void:
-	# Shield rule: frontal BODY shots are reduced. Headshots bypass
-	# (head is above the plate) and flank/rear shots bypass (no shield there).
-	if not is_headshot:
+## damage_type: explicit damage-source discriminator (Item 12). The
+## frontal shield reduction applies to BULLETS only — an explosion
+## passes "explosion" (the blast centre it passes as hit_position says
+## nothing about which side of the plate the blast hit).
+func take_damage(amount: float, hit_position: Vector3, is_headshot: bool, attacker: Node = null, damage_type: String = "bullet") -> void:
+	# Shield rule: frontal BULLET body shots are reduced. Headshots bypass
+	# (head is above the plate), flank/rear shots bypass (no shield there),
+	# and blasts bypass entirely.
+	if not is_headshot and damage_type == "bullet":
 		var to_hit: Vector3 = hit_position - global_position
 		to_hit.y = 0.0
 		if to_hit.length_squared() > 0.01:

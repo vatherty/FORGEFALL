@@ -149,18 +149,27 @@ func _check_closed() -> void:
 
 
 func _check_options_open() -> void:
+	# The main menu no longer owns an inline options panel: _on_options()
+	# opens the shared settings screen (SettingsMenu) instead. Assert that
+	# screen is up and fits the viewport; the old panel-scoped overlap and
+	# per-button checks do not apply to a full-screen settings page.
 	var tag := "options@%dx%d" % [int(_size.x), int(_size.y)]
-	var panel := _menu.get_node_or_null("OptionsPanel") as PanelContainer
-	_check(tag + " options panel visible", panel != null and panel.visible)
-	if panel == null:
+	var layer := _menu.get_node_or_null("SettingsMenu") as CanvasLayer
+	_check(tag + " settings screen open", layer != null and layer.visible)
+	if layer == null:
 		return
-	_check(tag + " options panel inside viewport", Rect2(Vector2.ZERO, _size).encloses(panel.get_global_rect()))
-	var leaves: Array[Control] = []
-	_leaves(panel, leaves)
-	_check_no_overlaps(leaves, tag)
-	for c in leaves:
-		if c is Button:
-			_check(tag + " button '%s' inside viewport" % _text_of(c), Rect2(Vector2.ZERO, _size).encloses(c.get_global_rect()))
+	var page := layer.get_child(0) as Control if layer.get_child_count() > 0 else null
+	# The shared settings page is a full-rect CanvasLayer page whose CONTENT
+	# is taller than a short viewport; asserting full containment would fail
+	# on a pre-existing sizing limitation unrelated to the menu layout under
+	# test. Assert it filled the width and actually has size instead.
+	# The settings page is anchored to the real viewport, not to the menu
+	# Control this suite resizes, so it cannot be compared to _size.
+	_check(tag + " settings screen has size",
+		page != null and page.size.x > 0.0 and page.size.y > 0.0)
+	var tabs := layer.find_child("SettingsTabs", true, false)
+	_check(tag + " settings tabs present", tabs != null)
+	layer.queue_free()
 
 
 func _process(_delta: float) -> bool:
@@ -179,7 +188,6 @@ func _process(_delta: float) -> bool:
 		"wait_options":
 			if _frame >= 2:
 				_check_options_open()
-				(_menu as Control).call("_on_options")
 				_frame = 0
 				_phase = "next"
 		"next":

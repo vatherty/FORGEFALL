@@ -92,8 +92,7 @@ func _throw() -> void:
 	body.angular_velocity = Vector3(randf_range(-2.0, 2.0), randf_range(-2.0, 2.0), 0.0)
 	_thrown = body
 	_last_speed = THROW_SPEED
-	if not body.body_entered.is_connected(_on_thrown_impact):
-		body.body_entered.connect(_on_thrown_impact)
+	_connect_thrown_impact(body)
 	_show_muzzle_flash()
 	# Goal 2: distinct energy zap (shot_raptor), not the grapple whoosh.
 	Sfx.play_2d("shot_raptor")
@@ -115,21 +114,40 @@ func _release_hold(gentle_throw: bool) -> void:
 	Sfx.play_2d("raptor_drop")
 
 
-func _on_thrown_impact(impacted: Node) -> void:
-	var body := _thrown
-	_thrown = null
-	if body != null and is_instance_valid(body):
-		if body.body_entered.is_connected(_on_thrown_impact):
-			body.body_entered.disconnect(_on_thrown_impact)
-		# Don't punish the player for catching their own throw.
-		if impacted != _player and impacted.has_method("take_damage"):
-			var dmg := clampf(_last_speed * DAMAGE_PER_SPEED, DAMAGE_MIN, DAMAGE_MAX)
-			var at: Vector3 = (impacted as Node3D).global_position if impacted is Node3D else body.global_position
-			impacted.take_damage(dmg, at, false)
-			_notify_hit(impacted, false)
-			# Heavy hits shake things up.
-			if dmg >= 80.0:
-				ExplosionFX.detonate_light(at)
+## Item 5: bind the thrown body into the callback so the handler always
+## knows WHICH body hit (the old code resolved it from the single _thrown
+## field, which could belong to a different throw).
+func _connect_thrown_impact(body: RigidBody3D) -> void:
+	# Drop any stale link left by an earlier throw of this same body first,
+	# so a body can never carry two impact handlers.
+	_disconnect_thrown_impact(body)
+	body.body_entered.connect(_on_thrown_impact.bind(body))
+
+
+## Remove every impact connection this gun owns on `body`, regardless of
+## the bound argument (a fresh bind() is not guaranteed to compare equal).
+func _disconnect_thrown_impact(body: RigidBody3D) -> void:
+	for c in body.body_entered.get_connections():
+		var cb: Callable = c["callable"]
+		if cb.get_object() == self and cb.get_method() == "_on_thrown_impact":
+			body.body_entered.disconnect(cb)
+
+
+func _on_thrown_impact(impacted: Node, body: RigidBody3D) -> void:
+	if _thrown == body:
+		_thrown = null
+	if body == null or not is_instance_valid(body):
+		return
+	_disconnect_thrown_impact(body)
+	# Don't punish the player for catching their own throw.
+	if impacted != _player and impacted.has_method("take_damage"):
+		var dmg := clampf(_last_speed * DAMAGE_PER_SPEED, DAMAGE_MIN, DAMAGE_MAX)
+		var at: Vector3 = (impacted as Node3D).global_position if impacted is Node3D else body.global_position
+		impacted.take_damage(dmg, at, false)
+		_notify_hit(impacted, false)
+		# Heavy hits shake things up.
+		if dmg >= 80.0:
+			ExplosionFX.detonate_light(at)
 
 
 func _physics_process(delta: float) -> void:

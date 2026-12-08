@@ -35,6 +35,13 @@ var _endless_label: Label
 var _reset_button: Button
 var _reset_armed: bool = false
 var _section_labels: Array[Label] = []
+# Progression block (level / XP / cosmetic equipping). Built from the
+# Progression autoload; every read is guarded so the screen still works
+# when the autoload is absent (headless probes).
+var _prog_level: Label
+var _prog_next: Label
+var _prog_kinds: VBoxContainer
+var _prog_status: Label
 
 
 ## Load the scene, add it to `parent` (reusing an existing StatsScreen
@@ -64,6 +71,7 @@ func _ready() -> void:
 	visible = false
 	_build()
 	_connect_stats()
+	_connect_progression()
 
 
 func _notification(what: int) -> void:
@@ -155,6 +163,7 @@ func _refresh() -> void:
 			_endless_label.text = "BEST WAVE %d  ·  BEST SCORE %d" % [wave, score]
 		else:
 			_endless_label.text = "NO ENDLESS RUNS YET"
+	_refresh_progression()
 
 
 func _weapons_text(raw: Variant) -> String:
@@ -200,6 +209,147 @@ func _modes_text(raw: Variant) -> String:
 	return "\n".join(lines)
 
 
+# --- Progression (level / XP / cosmetics) ------------------------------------
+
+func _connect_progression() -> void:
+	var prog: Node = get_node_or_null("/root/Progression")
+	if prog == null:
+		return
+	if prog.has_signal("xp_changed") and not prog.is_connected("xp_changed", _on_prog_xp_changed):
+		prog.connect("xp_changed", _on_prog_xp_changed)
+	if prog.has_signal("level_up") and not prog.is_connected("level_up", _on_prog_level_up):
+		prog.connect("level_up", _on_prog_level_up)
+	if prog.has_signal("unlock_earned") and not prog.is_connected("unlock_earned", _on_prog_unlock_earned):
+		prog.connect("unlock_earned", _on_prog_unlock_earned)
+	if prog.has_signal("equipped_changed") and not prog.is_connected("equipped_changed", _on_prog_equipped_changed):
+		prog.connect("equipped_changed", _on_prog_equipped_changed)
+
+
+func _on_prog_xp_changed(_total: int, _level: int) -> void:
+	_refresh_progression()
+
+
+func _on_prog_level_up(_level: int, _unlocks: Array) -> void:
+	_refresh_progression()
+
+
+func _on_prog_unlock_earned(_id: String) -> void:
+	_refresh_progression()
+
+
+func _on_prog_equipped_changed(_kind: String, _id: String) -> void:
+	_refresh_progression()
+
+
+## Level, total XP, XP-to-next and the equippable unlocks. Reads only the
+## Progression autoload's public API; absent autoload -> a plain notice.
+func _refresh_progression() -> void:
+	if _prog_level == null or not is_instance_valid(_prog_level):
+		return
+	if not visible:
+		return
+	for child in _prog_kinds.get_children():
+		_prog_kinds.remove_child(child)
+		child.queue_free()
+	var prog: Node = get_node_or_null("/root/Progression")
+	if prog == null or not prog.has_method("get_unlocks"):
+		_prog_level.text = "PROGRESSION UNAVAILABLE"
+		_prog_next.text = ""
+		return
+	var level := int(prog.call("get_level"))
+	var total := int(prog.call("get_xp"))
+	var to_next := maxi(int(prog.call("get_xp_to_next_level")), 0)
+	_prog_level.text = "LEVEL %d  ·  %d TOTAL XP  ·  %d XP TO NEXT" % [level, total, to_next]
+	var unlocks: Array = prog.call("get_unlocks")
+	var weapon_id := _camo_weapon_id()
+	_rebuild_unlock_rows(unlocks, "title", str(prog.call("get_equipped_title")), Callable(prog, "equip_title"))
+	_rebuild_unlock_rows(unlocks, "emblem", str(prog.call("get_equipped_emblem")), Callable(prog, "equip_emblem"))
+	_rebuild_unlock_rows(unlocks, "camo", str(prog.call("get_equipped_camo", weapon_id)), Callable(self, "_equip_camo_unlock"))
+	var next_locked: Dictionary = {}
+	for raw in unlocks:
+		if raw is Dictionary and not bool((raw as Dictionary).get("unlocked", false)):
+			next_locked = raw as Dictionary
+			break
+	if next_locked.is_empty():
+		_prog_next.text = "ALL COSMETIC UNLOCKS EARNED"
+	else:
+		_prog_next.text = "NEXT UNLOCK — %s AT LEVEL %d" % [
+			str(next_locked.get("name", "")).to_upper(),
+			int(next_locked.get("required_level", 1)),
+		]
+
+
+## One kind (title / emblem / camo): a caption + ONE dropdown of the
+## unlocked ids. A button-per-unlock row wrapped onto several lines as the
+## list grew and pushed the BACK/RESET buttons off the single screen the
+## menu-layout suite requires; a dropdown is a fixed-height row.
+## `equip` is the existing Progression equip_* callable.
+func _rebuild_unlock_rows(unlocks: Array, kind: String, equipped_id: String, equip: Callable) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var caption := Label.new()
+	caption.text = kind.to_upper()
+	caption.custom_minimum_size.x = 74
+	StencilStyle.apply_body(caption, 18, StencilStyle.TEXT_DIM, 3)
+	row.add_child(caption)
+	var pick := OptionButton.new()
+	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var selected_index := -1
+	var ids: Array[String] = []
+	for raw in unlocks:
+		if not (raw is Dictionary):
+			continue
+		var u := raw as Dictionary
+		if str(u.get("type", "")) != kind or not bool(u.get("unlocked", false)):
+			continue
+		var id := str(u.get("id", ""))
+		var label := str(u.get("name", id)).to_upper()
+		pick.add_item(label + ("  (equipped)" if id == equipped_id else ""))
+		ids.append(id)
+		if id == equipped_id:
+			selected_index = pick.item_count - 1
+	if pick.item_count == 0:
+		var none := Label.new()
+		none.text = "NONE UNLOCKED YET"
+		StencilStyle.apply_body(none, 16, StencilStyle.TEXT_DIM, 2)
+		row.add_child(none)
+	else:
+		if selected_index >= 0:
+			pick.select(selected_index)
+		pick.item_selected.connect(func(index: int) -> void:
+			if index >= 0 and index < ids.size():
+				_on_equip_unlock(equip, ids[index])
+		)
+		row.add_child(pick)
+	_prog_kinds.add_child(row)
+
+
+func _on_equip_unlock(equip: Callable, id: String) -> void:
+	if bool(equip.call(id)):
+		_click()
+		# Deferred: this runs from a control that the rebuild will replace.
+		call_deferred("_refresh_progression")
+
+
+## Camo equips attach to the active loadout's primary weapon (the weapon
+## rows themselves are owned by the weapon-side camo application).
+func _equip_camo_unlock(camo_id: String) -> bool:
+	var prog: Node = get_node_or_null("/root/Progression")
+	if prog == null:
+		return false
+	return bool(prog.call("equip_camo", _camo_weapon_id(), camo_id))
+
+
+func _camo_weapon_id() -> String:
+	var lo: Node = get_node_or_null("/root/Loadouts")
+	if lo != null and lo.has_method("get_active_loadout"):
+		var entry: Dictionary = lo.call("get_active_loadout")
+		var primary := str(entry.get("primary", ""))
+		if not primary.is_empty():
+			return primary
+	return "ar7"
+
+
 func _on_reset_pressed() -> void:
 	if not _reset_armed:
 		_reset_armed = true
@@ -208,7 +358,9 @@ func _on_reset_pressed() -> void:
 		# Auto-disarm after 3 s so the armed state can't linger.
 		await get_tree().create_timer(3.0).timeout
 		_reset_armed = false
-		if _reset_button != null and visible:
+		# The screen (and its button) may have been freed or hidden while
+		# the timer ran: re-check validity AND visibility after the await.
+		if is_instance_valid(_reset_button) and visible:
 			_reset_button.text = "RESET STATS"
 		return
 	_reset_armed = false
@@ -249,11 +401,11 @@ func _build() -> void:
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 28)
+	content.add_theme_constant_override("separation", 16)
 	scroll.add_child(content)
 	StencilStyle.section_header(content, "SERVICE RECORD")
 	var gap := Control.new()
-	gap.custom_minimum_size.y = 32
+	gap.custom_minimum_size.y = 12
 	content.add_child(gap)
 	var metrics := HBoxContainer.new()
 	metrics.add_theme_constant_override("separation", 32)
@@ -261,6 +413,30 @@ func _build() -> void:
 	_metric_kills = _metric(metrics, "KILLS")
 	_metric_wins = _metric(metrics, "WINS")
 	_metric_accuracy = _metric(metrics, "ACCURACY")
+	# Progression: level / XP + cosmetic equipping. Same one-scroll page.
+	var prog_box := VBoxContainer.new()
+	prog_box.add_theme_constant_override("separation", 6)
+	content.add_child(prog_box)
+	var prog_head := Label.new()
+	StencilStyle.apply_body(prog_head, 24, StencilStyle.ORANGE, 3)
+	prog_head.text = "OPERATOR PROGRESSION"
+	prog_box.add_child(prog_head)
+	_prog_level = Label.new()
+	_prog_level.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	StencilStyle.apply_body(_prog_level, 22, StencilStyle.TEXT, 2)
+	prog_box.add_child(_prog_level)
+	_prog_next = Label.new()
+	_prog_next.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	StencilStyle.apply_body(_prog_next, 18, StencilStyle.GOLD, 2)
+	prog_box.add_child(_prog_next)
+	_prog_kinds = VBoxContainer.new()
+	_prog_kinds.add_theme_constant_override("separation", 12)
+	prog_box.add_child(_prog_kinds)
+	_prog_status = Label.new()
+	# Zero-height hint: kept as the node other code binds to, but the line
+	# itself was pushing the BACK/RESET row off the single stats screen.
+	_prog_status.visible = false
+	prog_box.add_child(_prog_status)
 	var details := VBoxContainer.new()
 	_details_box = details
 	details.custom_minimum_size.x = 600
@@ -347,6 +523,12 @@ func _apply_scale() -> void:
 	for l in _section_labels:
 		if is_instance_valid(l):
 			l.add_theme_font_size_override("font_size", StencilStyle.menu_font(22, vp))
+	if _prog_level != null and is_instance_valid(_prog_level):
+		_prog_level.add_theme_font_size_override("font_size", StencilStyle.menu_font(22, vp))
+	if _prog_next != null and is_instance_valid(_prog_next):
+		_prog_next.add_theme_font_size_override("font_size", StencilStyle.menu_font(18, vp))
+	if _prog_status != null and is_instance_valid(_prog_status):
+		_prog_status.add_theme_font_size_override("font_size", StencilStyle.menu_font(18, vp))
 	# Margin tracks ~2% of the viewport (v0.6.1 full-screen-modal rule).
 	# Guard: a resize can fire before _build() has added the children.
 	if get_child_count() < 2:

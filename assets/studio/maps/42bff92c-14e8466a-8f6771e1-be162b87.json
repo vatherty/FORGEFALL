@@ -1,0 +1,2621 @@
+{
+	"environment": {
+		"clear_color": "#252d39"
+	},
+	"id": "42bff92c-14e8466a-8f6771e1-be162b87",
+	"instances": [
+		{
+			"color": "#6B7280",
+			"id": "edc0b668-f04d16bc-b508935a-c8d0ecee",
+			"kind": "block",
+			"locked": false,
+			"name": "Ground",
+			"position": [
+				0.0,
+				0.0,
+				0.0
+			],
+			"size": [
+				256.0,
+				1.0,
+				256.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "d8f3a27f-dcb8501d-03ec3725-0c990ccf",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 1",
+			"position": [
+				-50.0,
+				1.0,
+				-39.0
+			],
+			"size": [
+				2.125,
+				3.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "aabd3253-201e6c14-9fe65058-7d0e4880",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 2",
+			"position": [
+				-48.25,
+				1.0,
+				-39.0
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "eb4304d5-82ffa80e-0df7f27e-1ac4c444",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 3",
+			"position": [
+				-48.25,
+				3.25,
+				-39.0
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "b0576f30-f9e234a3-4434bab9-4a8ac1c8",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 4",
+			"position": [
+				-46.5,
+				1.0,
+				-39.0
+			],
+			"size": [
+				1.875,
+				3.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "83e63f21-463047f1-df67434c-514612eb",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 5",
+			"position": [
+				-45.0,
+				3.25,
+				-39.0
+			],
+			"size": [
+				1.25,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "ba832af8-47a86484-633123d6-f18e593e",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 6",
+			"position": [
+				-43.5,
+				1.0,
+				-39.0
+			],
+			"size": [
+				1.875,
+				3.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "3b60e382-280cb359-0613346d-f7f0960a",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 7",
+			"position": [
+				-41.75,
+				1.0,
+				-39.0
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "f060860e-41a33fdf-45d8bc6b-f2a7de63",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 8",
+			"position": [
+				-41.75,
+				3.25,
+				-39.0
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "40f4f33e-c90e814e-74302cc6-1749fd2a",
+			"kind": "block",
+			"locked": false,
+			"name": "House S 9",
+			"position": [
+				-40.0,
+				1.0,
+				-39.0
+			],
+			"size": [
+				2.125,
+				3.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#6B7280",
+			"id": "b0bd3666-86c71d10-05bb33cb-52616bca",
+			"kind": "block",
+			"locked": false,
+			"name": "House S sill 1",
+			"position": [
+				-48.25,
+				1.875,
+				-39.0
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#6B7280",
+			"id": "2810de89-631fc93d-3bdd62eb-a1156f66",
+			"kind": "block",
+			"locked": false,
+			"name": "House S sill 2",
+			"position": [
+				-41.75,
+				1.875,
+				-39.0
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#6B7280",
+			"id": "252bfa1a-f24fac91-da9ea577-ecbf0cd5",
+			"kind": "block",
+			"locked": false,
+			"name": "House S jamb 11",
+			"position": [
+				-45.75,
+				1.0,
+				-39.0
+			],
+			"size": [
+				0.125,
+				2.25,
+				0.5
+			],
+			"visible": true
+		},
+		{
+			"color": "#6B7280",
+			"id": "f0480643-7f538ce1-21d3ca21-4e811bcf",
+			"kind": "block",
+			"locked": false,
+			"name": "House S jamb 12",
+			"position": [
+				-44.25,
+				1.0,
+				-39.0
+			],
+			"size": [
+				0.125,
+				2.25,
+				0.5
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "4764ed87-441080cd-31f5626c-6a1dca19",
+			"kind": "block",
+			"locked": false,
+			"name": "House N 1",
+			"position": [
+				-50.0,
+				1.0,
+				-31.0
+			],
+			"size": [
+				2.125,
+				3.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "6f7d7ee3-d490219f-e7307a1e-7d0e4af2",
+			"kind": "block",
+			"locked": false,
+			"name": "House N 2",
+			"position": [
+				-48.25,
+				1.0,
+				-31.0
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "50b3e81a-e9fd8c59-88507760-cce4b7fc",
+			"kind": "block",
+			"locked": false,
+			"name": "House N 3",
+			"position": [
+				-48.25,
+				3.25,
+				-31.0
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "2ea8e362-d6b4ce9d-25cdcf8a-59419af5",
+			"kind": "block",
+			"locked": false,
+			"name": "House N 4",
+			"position": [
+				-44.25,
+				1.0,
+				-31.0
+			],
+			"size": [
+				6.375,
+				3.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "ecf44df8-3c684431-f470db43-50c58cae",
+			"kind": "block",
+			"locked": false,
+			"name": "House N 5",
+			"position": [
+				-40.375,
+				1.0,
+				-31.0
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "af1a3dd1-92a9fe17-284c0adc-daed00f3",
+			"kind": "block",
+			"locked": false,
+			"name": "House N 6",
+			"position": [
+				-40.375,
+				3.25,
+				-31.0
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "7d7e574c-75e6fd7a-a269c2f5-8593b3ea",
+			"kind": "block",
+			"locked": false,
+			"name": "House N 7",
+			"position": [
+				-39.375,
+				1.0,
+				-31.0
+			],
+			"size": [
+				0.75,
+				3.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#6B7280",
+			"id": "d0e2d303-69b169fe-eb1ee66b-dd14feb2",
+			"kind": "block",
+			"locked": false,
+			"name": "House N sill 1",
+			"position": [
+				-48.25,
+				1.875,
+				-31.0
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#6B7280",
+			"id": "d71df30b-a7c4e73c-e4e44902-854391d0",
+			"kind": "block",
+			"locked": false,
+			"name": "House N sill 2",
+			"position": [
+				-40.375,
+				1.875,
+				-31.0
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "5c240cd6-483e8ef6-578f331b-d45c7ce6",
+			"kind": "block",
+			"locked": false,
+			"name": "House E 1",
+			"position": [
+				-39.0,
+				1.0,
+				-38.0
+			],
+			"size": [
+				0.375,
+				3.25,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "9360cb29-04da52bf-5fbbc38f-0da7f599",
+			"kind": "block",
+			"locked": false,
+			"name": "House E 2",
+			"position": [
+				-39.0,
+				1.0,
+				-36.25
+			],
+			"size": [
+				0.375,
+				1.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "27ce8d53-9d6177de-8ae2631e-f79bd70b",
+			"kind": "block",
+			"locked": false,
+			"name": "House E 3",
+			"position": [
+				-39.0,
+				3.25,
+				-36.25
+			],
+			"size": [
+				0.375,
+				1.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "ee1f76da-dbf4dfe1-c1111629-bc92b818",
+			"kind": "block",
+			"locked": false,
+			"name": "House E 4",
+			"position": [
+				-39.0,
+				1.0,
+				-33.25
+			],
+			"size": [
+				0.375,
+				3.25,
+				4.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#6B7280",
+			"id": "85509809-10b45f8f-f5fdbbcf-2e255689",
+			"kind": "block",
+			"locked": false,
+			"name": "House E sill 1",
+			"position": [
+				-39.0,
+				1.875,
+				-36.25
+			],
+			"size": [
+				0.625,
+				0.125,
+				1.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "54fc95ea-3d321987-ffbf35f6-d684a0b1",
+			"kind": "block",
+			"locked": false,
+			"name": "House W 1",
+			"position": [
+				-51.0,
+				1.0,
+				-36.75
+			],
+			"size": [
+				0.375,
+				3.25,
+				4.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "cbcd996d-61a4a109-4f7990b5-b59466c4",
+			"kind": "block",
+			"locked": false,
+			"name": "House W 2",
+			"position": [
+				-51.0,
+				1.0,
+				-33.75
+			],
+			"size": [
+				0.375,
+				1.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "f0d10936-fbe22efb-2a060c7b-e18457d1",
+			"kind": "block",
+			"locked": false,
+			"name": "House W 3",
+			"position": [
+				-51.0,
+				3.25,
+				-33.75
+			],
+			"size": [
+				0.375,
+				1.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#B9A98C",
+			"id": "8d8e932d-92877d90-01bf7cc4-8ead8b12",
+			"kind": "block",
+			"locked": false,
+			"name": "House W 4",
+			"position": [
+				-51.0,
+				1.0,
+				-32.0
+			],
+			"size": [
+				0.375,
+				3.25,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#6B7280",
+			"id": "822485f3-cca09c84-a2daf974-a0d99d28",
+			"kind": "block",
+			"locked": false,
+			"name": "House W sill 1",
+			"position": [
+				-51.0,
+				1.875,
+				-33.75
+			],
+			"size": [
+				0.625,
+				0.125,
+				1.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#4A4F57",
+			"id": "345718be-73ec0ccf-eaa51cbb-523780b1",
+			"kind": "block",
+			"locked": false,
+			"name": "House roof",
+			"position": [
+				-45.0,
+				4.25,
+				-35.0
+			],
+			"size": [
+				12.75,
+				0.25,
+				8.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#4A4F57",
+			"id": "6da55032-a5255542-dae7883b-e59168f5",
+			"kind": "block",
+			"locked": false,
+			"name": "House parapet S",
+			"position": [
+				-45.0,
+				4.5,
+				-39.375
+			],
+			"size": [
+				12.75,
+				0.75,
+				0.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#4A4F57",
+			"id": "ed68c024-287c2bca-a7e55d6b-288ecb4d",
+			"kind": "block",
+			"locked": false,
+			"name": "House parapet N",
+			"position": [
+				-45.0,
+				4.5,
+				-30.625
+			],
+			"size": [
+				12.75,
+				0.75,
+				0.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#4A4F57",
+			"id": "12983901-b8da376d-c44a41da-1024024c",
+			"kind": "block",
+			"locked": false,
+			"name": "House parapet W",
+			"position": [
+				-51.375,
+				4.5,
+				-35.0
+			],
+			"size": [
+				0.25,
+				0.75,
+				8.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#4A4F57",
+			"id": "a229ff92-48285506-3cc2978e-4084c5cc",
+			"kind": "block",
+			"locked": false,
+			"name": "House parapet E",
+			"position": [
+				-38.625,
+				4.5,
+				-35.0
+			],
+			"size": [
+				0.25,
+				0.75,
+				8.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "1aea3637-b288bd72-5ca40c91-4b5b9edc",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 1",
+			"position": [
+				30.0,
+				1.0,
+				-35.5
+			],
+			"size": [
+				1.125,
+				6.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "f1ca5b04-2eab2c97-2caaed82-34a35edc",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 2",
+			"position": [
+				31.25,
+				1.0,
+				-35.5
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "ce2fdbf9-fa01e43b-e1838004-c142b6ce",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 3",
+			"position": [
+				31.25,
+				3.25,
+				-35.5
+			],
+			"size": [
+				1.375,
+				2.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "c2932f12-25b64a75-9ddb5f98-00a8f41d",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 4",
+			"position": [
+				31.25,
+				6.375,
+				-35.5
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "e665519b-7272ff15-31c24795-901dfbda",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 5",
+			"position": [
+				32.25,
+				1.0,
+				-35.5
+			],
+			"size": [
+				0.375,
+				6.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "b69edf44-6614c85b-4712a99f-f40abbf3",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 6",
+			"position": [
+				33.125,
+				3.25,
+				-35.5
+			],
+			"size": [
+				1.375,
+				4.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "0519b5e5-5f671154-561451af-1c00a786",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 7",
+			"position": [
+				35.0,
+				1.0,
+				-35.5
+			],
+			"size": [
+				2.375,
+				6.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "06927c11-cf904297-cbdef631-444193df",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 8",
+			"position": [
+				36.875,
+				1.0,
+				-35.5
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "daa6a642-8547f345-9e8543c1-301e9302",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 9",
+			"position": [
+				36.875,
+				3.25,
+				-35.5
+			],
+			"size": [
+				1.375,
+				2.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "9f5d2525-e4d6f20e-bae19c47-9ed32ffe",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 10",
+			"position": [
+				36.875,
+				6.375,
+				-35.5
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "95694a61-39d2fc2d-235aeaa1-5a3398e1",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S 11",
+			"position": [
+				39.0,
+				1.0,
+				-35.5
+			],
+			"size": [
+				2.875,
+				6.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "f8a28402-1b6b878a-865d446c-a03d2793",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S sill 1",
+			"position": [
+				36.875,
+				1.875,
+				-35.5
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "6c81afee-33521cd2-120fe461-32f3df09",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S sill 2",
+			"position": [
+				31.25,
+				1.875,
+				-35.5
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "17e5dfe9-18543c83-4e409bca-29908058",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S sill 3",
+			"position": [
+				36.875,
+				5.125,
+				-35.5
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "eb84749a-1b660a4e-2f038fdf-6e641a8a",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S sill 4",
+			"position": [
+				31.25,
+				5.125,
+				-35.5
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "77094b43-9b61697c-522253db-e6443ea4",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S jamb 11",
+			"position": [
+				32.25,
+				1.0,
+				-35.5
+			],
+			"size": [
+				0.125,
+				2.25,
+				0.5
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "73ad519f-6c1cde33-809bcb3e-fcd95f62",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks S jamb 12",
+			"position": [
+				33.875,
+				1.0,
+				-35.5
+			],
+			"size": [
+				0.125,
+				2.25,
+				0.5
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "a6d61947-45469bd3-6fe9d19f-efd234e7",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 1",
+			"position": [
+				30.75,
+				1.0,
+				-24.5
+			],
+			"size": [
+				2.5,
+				6.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "805b845c-c57aa2b5-c5d52710-13a1c0f1",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 2",
+			"position": [
+				32.75,
+				1.0,
+				-24.5
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "5795ffe6-8d400d9a-24e5f81a-f0915d7f",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 3",
+			"position": [
+				32.75,
+				3.25,
+				-24.5
+			],
+			"size": [
+				1.375,
+				2.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "5a7a3e7b-6d4449e7-84a6301e-b4795584",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 4",
+			"position": [
+				32.75,
+				6.375,
+				-24.5
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "001ed11d-50c36405-ff458f82-9826ecf8",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 5",
+			"position": [
+				35.0,
+				1.0,
+				-24.5
+			],
+			"size": [
+				3.25,
+				6.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "5ebecb88-72fac4f0-ff52062a-a307197c",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 6",
+			"position": [
+				37.25,
+				1.0,
+				-24.5
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "9f597a66-9be1b58f-b2517f26-9b0fbd16",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 7",
+			"position": [
+				37.25,
+				3.25,
+				-24.5
+			],
+			"size": [
+				1.375,
+				2.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "e94f9866-4a0c079a-d55b1848-4b75e35e",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 8",
+			"position": [
+				37.25,
+				6.375,
+				-24.5
+			],
+			"size": [
+				1.375,
+				1.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "1029388a-1f1023ed-c3f6bda6-c97048ca",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N 9",
+			"position": [
+				39.25,
+				1.0,
+				-24.5
+			],
+			"size": [
+				2.5,
+				6.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "0533c995-aef55759-8d6cc4e4-cae79fbc",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N sill 1",
+			"position": [
+				32.75,
+				1.875,
+				-24.5
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "dc0903d5-3e002e43-755be14e-4a70b04c",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N sill 2",
+			"position": [
+				37.25,
+				1.875,
+				-24.5
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "a3b21ad3-aa418b80-05ce2f0c-b3c3f90f",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N sill 3",
+			"position": [
+				32.75,
+				5.125,
+				-24.5
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "3a5fc589-baabd727-586d10ee-7a8ed384",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks N sill 4",
+			"position": [
+				37.25,
+				5.125,
+				-24.5
+			],
+			"size": [
+				1.75,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "53868d56-c39f3cfb-0dcf7c71-1820fcd2",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks E 1",
+			"position": [
+				40.5,
+				1.0,
+				-34.25
+			],
+			"size": [
+				0.375,
+				6.375,
+				2.5
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "75f43070-ad9010aa-f2d7fd5c-285f828d",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks E 2",
+			"position": [
+				40.5,
+				1.0,
+				-32.25
+			],
+			"size": [
+				0.375,
+				1.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "bf62473c-1abaae42-20120088-b27c83c2",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks E 3",
+			"position": [
+				40.5,
+				3.25,
+				-32.25
+			],
+			"size": [
+				0.375,
+				2.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "22a7208c-79a58796-2ea56aa3-d9919917",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks E 4",
+			"position": [
+				40.5,
+				6.375,
+				-32.25
+			],
+			"size": [
+				0.375,
+				1.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "c2a012ed-2f487cfc-ac16953f-e3868474",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks E 5",
+			"position": [
+				40.5,
+				1.0,
+				-28.0
+			],
+			"size": [
+				0.375,
+				6.375,
+				7.125
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "0b3b7549-504737ab-7022bfa3-b709338c",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks E sill 1",
+			"position": [
+				40.5,
+				1.875,
+				-32.25
+			],
+			"size": [
+				0.625,
+				0.125,
+				1.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "8fb7c44f-6370bf96-c92a808c-2e6b4d49",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks E sill 2",
+			"position": [
+				40.5,
+				5.125,
+				-32.25
+			],
+			"size": [
+				0.625,
+				0.125,
+				1.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "2ef0a895-93d5464d-8f8995fa-b94f80a3",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks W 1",
+			"position": [
+				29.5,
+				1.0,
+				-32.0
+			],
+			"size": [
+				0.375,
+				6.375,
+				7.125
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "67ed8a2a-2aec4547-49ec29fb-af470d72",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks W 2",
+			"position": [
+				29.5,
+				1.0,
+				-27.75
+			],
+			"size": [
+				0.375,
+				1.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "92ed2b05-ae95eec0-4c350f6e-fc7c64c9",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks W 3",
+			"position": [
+				29.5,
+				3.25,
+				-27.75
+			],
+			"size": [
+				0.375,
+				2.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "2fde7a41-3aa1ce69-dd5f23a7-cf216030",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks W 4",
+			"position": [
+				29.5,
+				6.375,
+				-27.75
+			],
+			"size": [
+				0.375,
+				1.0,
+				1.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#8E9AA6",
+			"id": "7220c9f7-165a5877-54b1177a-4e761ddb",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks W 5",
+			"position": [
+				29.5,
+				1.0,
+				-25.75
+			],
+			"size": [
+				0.375,
+				6.375,
+				2.5
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "e2231aeb-8ee2d7b3-d3a71698-7a4aa864",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks W sill 1",
+			"position": [
+				29.5,
+				1.875,
+				-27.75
+			],
+			"size": [
+				0.625,
+				0.125,
+				1.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "799fc7a0-b35abaea-43a10cdc-b8511174",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks W sill 2",
+			"position": [
+				29.5,
+				5.125,
+				-27.75
+			],
+			"size": [
+				0.625,
+				0.125,
+				1.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#3F454D",
+			"id": "e88d4386-3c15d9e8-41df4d22-ffc5739c",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks roof",
+			"position": [
+				35.0,
+				7.375,
+				-30.0
+			],
+			"size": [
+				11.75,
+				0.25,
+				11.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#3F454D",
+			"id": "8ef30900-0ed4ef4f-6c7d3b44-58e131f9",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks parapet S",
+			"position": [
+				35.0,
+				7.75,
+				-35.875
+			],
+			"size": [
+				11.75,
+				0.75,
+				0.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#3F454D",
+			"id": "2fa98c4c-5a6610cf-ddfefa0b-f60ac9cd",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks parapet N",
+			"position": [
+				35.0,
+				7.75,
+				-24.125
+			],
+			"size": [
+				11.75,
+				0.75,
+				0.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#3F454D",
+			"id": "ca877cd3-75d4e392-c620d73b-63d72f44",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks parapet W",
+			"position": [
+				29.125,
+				7.75,
+				-30.0
+			],
+			"size": [
+				0.25,
+				0.75,
+				11.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#3F454D",
+			"id": "cbddf9f9-f818e040-fd6f1348-3873c161",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks parapet E",
+			"position": [
+				40.875,
+				7.75,
+				-30.0
+			],
+			"size": [
+				0.25,
+				0.75,
+				11.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "6646cf40-8330e8e2-45dd0a14-aec135d2",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks floor 2",
+			"position": [
+				35.0,
+				4.25,
+				-30.0
+			],
+			"size": [
+				10.25,
+				0.25,
+				10.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "525a6fef-01dcc3f1-9084f817-261c8148",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks step 1",
+			"position": [
+				30.75,
+				1.0,
+				-33.875
+			],
+			"size": [
+				1.25,
+				0.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "bcf91cee-be8326f1-e4345ecb-22efc172",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks step 2",
+			"position": [
+				30.75,
+				1.0,
+				-33.5
+			],
+			"size": [
+				1.25,
+				0.75,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "8d83e6de-8cd03fe6-050cd2fc-4610bb91",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks step 3",
+			"position": [
+				30.75,
+				1.0,
+				-33.0
+			],
+			"size": [
+				1.25,
+				1.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "df648a13-a205b508-212bb105-7ef85048",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks step 4",
+			"position": [
+				30.75,
+				1.0,
+				-32.625
+			],
+			"size": [
+				1.25,
+				1.625,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "a0b276d8-47301de1-290787c7-2c088f32",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks step 5",
+			"position": [
+				30.75,
+				1.0,
+				-32.25
+			],
+			"size": [
+				1.25,
+				2.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "aaad4850-db162f91-d6b8ab94-7d51525f",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks step 6",
+			"position": [
+				30.75,
+				1.0,
+				-31.75
+			],
+			"size": [
+				1.25,
+				2.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "3226c557-667c109b-e660e634-fa7ce596",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks step 7",
+			"position": [
+				30.75,
+				1.0,
+				-31.375
+			],
+			"size": [
+				1.25,
+				2.75,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#5B6774",
+			"id": "688f1ed1-e3022f0d-91358315-8d4f81b6",
+			"kind": "block",
+			"locked": false,
+			"name": "Barracks step 8",
+			"position": [
+				30.75,
+				1.0,
+				-31.0
+			],
+			"size": [
+				1.25,
+				3.25,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "599816eb-e7920aeb-38722f3f-06b4b6c9",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 1",
+			"position": [
+				-24.0,
+				1.0,
+				43.0
+			],
+			"size": [
+				2.0,
+				5.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "f2d4c016-f8023765-201141b3-d87641ec",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 2",
+			"position": [
+				-22.0,
+				1.0,
+				43.0
+			],
+			"size": [
+				2.0,
+				3.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "aa2c677f-cc3848ad-929c9c1b-275e2360",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 3",
+			"position": [
+				-22.0,
+				5.25,
+				43.0
+			],
+			"size": [
+				2.0,
+				0.75,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "a017fa08-ba60133b-d85e139f-2ba9fecb",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 4",
+			"position": [
+				-19.125,
+				1.0,
+				43.0
+			],
+			"size": [
+				3.75,
+				5.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "5a60f102-95d15dae-2f2cd60d-2847257c",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 5",
+			"position": [
+				-15.0,
+				4.625,
+				43.0
+			],
+			"size": [
+				4.375,
+				1.375,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "d49fc7cc-10981853-7bf40db2-828e7cba",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 6",
+			"position": [
+				-10.875,
+				1.0,
+				43.0
+			],
+			"size": [
+				3.75,
+				5.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "b7a5d42c-4bd5d495-a11c3eaa-4b8bbe60",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 7",
+			"position": [
+				-8.0,
+				1.0,
+				43.0
+			],
+			"size": [
+				2.0,
+				3.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "0dfdff30-0791f81b-bca8655c-2c0af8ec",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 8",
+			"position": [
+				-8.0,
+				5.25,
+				43.0
+			],
+			"size": [
+				2.0,
+				0.75,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "1b02f7b3-44f8e055-0bdbe1d7-8e4e8bc8",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S 9",
+			"position": [
+				-6.0,
+				1.0,
+				43.0
+			],
+			"size": [
+				2.0,
+				5.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "9a321fd1-6aa64d23-94a74029-46935913",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S sill 1",
+			"position": [
+				-22.0,
+				3.875,
+				43.0
+			],
+			"size": [
+				2.25,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "31fba763-8c67afb7-567bab72-9c336861",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S sill 2",
+			"position": [
+				-8.0,
+				3.875,
+				43.0
+			],
+			"size": [
+				2.25,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "95fc9596-b5635afa-8782c697-e0bbc7f7",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S jamb 11",
+			"position": [
+				-17.25,
+				1.0,
+				43.0
+			],
+			"size": [
+				0.125,
+				3.625,
+				0.5
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "b9d5dee4-ce6e3fba-bc08feb5-2ef6bf67",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot S jamb 12",
+			"position": [
+				-12.75,
+				1.0,
+				43.0
+			],
+			"size": [
+				0.125,
+				3.625,
+				0.5
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "bfbccce9-8940b7cc-fae904c0-0540286c",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 1",
+			"position": [
+				-23.25,
+				1.0,
+				57.0
+			],
+			"size": [
+				3.5,
+				5.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "ba576243-83f66040-39abb48c-7255eef5",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 2",
+			"position": [
+				-20.5,
+				1.0,
+				57.0
+			],
+			"size": [
+				2.0,
+				3.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "bb9415f9-ca069415-4d5082e7-b0d075c4",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 3",
+			"position": [
+				-20.5,
+				5.25,
+				57.0
+			],
+			"size": [
+				2.0,
+				0.75,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "38d1efda-68e33993-9f126ddd-a6f05ffc",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 4",
+			"position": [
+				-17.25,
+				1.0,
+				57.0
+			],
+			"size": [
+				4.5,
+				5.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "e7d0218d-b16b9b04-59113641-02d255a5",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 5",
+			"position": [
+				-14.0,
+				1.0,
+				57.0
+			],
+			"size": [
+				2.0,
+				3.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "0ec2c60f-8d78adb8-bc4539dd-c81c50bf",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 6",
+			"position": [
+				-14.0,
+				5.25,
+				57.0
+			],
+			"size": [
+				2.0,
+				0.75,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "d3d44efa-b4b50669-f2fb4256-47a105b6",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 7",
+			"position": [
+				-12.25,
+				1.0,
+				57.0
+			],
+			"size": [
+				1.5,
+				5.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "b2419c2c-ff62c871-f4608bcf-e417fb9a",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 8",
+			"position": [
+				-10.5,
+				1.0,
+				57.0
+			],
+			"size": [
+				2.0,
+				3.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "9e768a76-b0b4178f-004d506e-8a2de775",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 9",
+			"position": [
+				-10.5,
+				5.25,
+				57.0
+			],
+			"size": [
+				2.0,
+				0.75,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "766aa316-2e760046-69c278a4-97db4c71",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N 10",
+			"position": [
+				-7.25,
+				1.0,
+				57.0
+			],
+			"size": [
+				4.5,
+				5.0,
+				0.375
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "fb5bce45-0c45a70d-d03edf5c-8e0c65c3",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N sill 1",
+			"position": [
+				-20.5,
+				3.875,
+				57.0
+			],
+			"size": [
+				2.25,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "3fc46596-ea99c6c0-0024e2a2-e9df11ea",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N sill 2",
+			"position": [
+				-14.0,
+				3.875,
+				57.0
+			],
+			"size": [
+				2.25,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "260d4fd2-bb0d34d8-7ba4d533-1bac39ad",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot N sill 3",
+			"position": [
+				-10.5,
+				3.875,
+				57.0
+			],
+			"size": [
+				2.25,
+				0.125,
+				0.625
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "26e010a3-b87bbf68-69e06ca6-f8a71fd7",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E 1",
+			"position": [
+				-5.0,
+				1.0,
+				45.0
+			],
+			"size": [
+				0.375,
+				5.0,
+				4.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "3f46a7c4-98c07be6-10aabe65-f0fc6490",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E 2",
+			"position": [
+				-5.0,
+				1.0,
+				48.0
+			],
+			"size": [
+				0.375,
+				3.0,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "fc609883-f66fc938-56ba744b-b935ced7",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E 3",
+			"position": [
+				-5.0,
+				5.25,
+				48.0
+			],
+			"size": [
+				0.375,
+				0.75,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "81ed1377-32c8c729-19c4b92c-77f9becf",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E 4",
+			"position": [
+				-5.0,
+				1.0,
+				50.0
+			],
+			"size": [
+				0.375,
+				5.0,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "a924a414-a0645625-e469d2ed-1efe6296",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E 5",
+			"position": [
+				-5.0,
+				1.0,
+				52.0
+			],
+			"size": [
+				0.375,
+				3.0,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "a78a965e-f7e05cec-463c5e48-1c5396dd",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E 6",
+			"position": [
+				-5.0,
+				5.25,
+				52.0
+			],
+			"size": [
+				0.375,
+				0.75,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "b0667b87-d4b6f2a5-2d9236f0-dad251ba",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E 7",
+			"position": [
+				-5.0,
+				1.0,
+				55.0
+			],
+			"size": [
+				0.375,
+				5.0,
+				4.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "2c3cfe89-afe31c64-73985b0e-c496670a",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E sill 1",
+			"position": [
+				-5.0,
+				3.875,
+				48.0
+			],
+			"size": [
+				0.625,
+				0.125,
+				2.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "07381ae0-fffb5960-89dec602-4cbcbfa4",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot E sill 2",
+			"position": [
+				-5.0,
+				3.875,
+				52.0
+			],
+			"size": [
+				0.625,
+				0.125,
+				2.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "4459bd82-bdf3430a-9f6a3bb0-ad267438",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W 1",
+			"position": [
+				-25.0,
+				1.0,
+				45.0
+			],
+			"size": [
+				0.375,
+				5.0,
+				4.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "db9511ea-8c3e6182-b667d8d3-b0a440d4",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W 2",
+			"position": [
+				-25.0,
+				1.0,
+				48.0
+			],
+			"size": [
+				0.375,
+				3.0,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "5f85d1e4-ff783f32-7c4468c9-d8929fa4",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W 3",
+			"position": [
+				-25.0,
+				5.25,
+				48.0
+			],
+			"size": [
+				0.375,
+				0.75,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "af4d707e-4f92a9da-e284f34c-34c8df56",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W 4",
+			"position": [
+				-25.0,
+				1.0,
+				50.0
+			],
+			"size": [
+				0.375,
+				5.0,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "c3f36385-873c1d68-b9ad7cc3-91082576",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W 5",
+			"position": [
+				-25.0,
+				1.0,
+				52.0
+			],
+			"size": [
+				0.375,
+				3.0,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "4cb10d70-d24286f9-777ea52f-2a9b3f06",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W 6",
+			"position": [
+				-25.0,
+				5.25,
+				52.0
+			],
+			"size": [
+				0.375,
+				0.75,
+				2.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#7E6B57",
+			"id": "ebf70f41-247e063d-130055d0-92e07f93",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W 7",
+			"position": [
+				-25.0,
+				1.0,
+				55.0
+			],
+			"size": [
+				0.375,
+				5.0,
+				4.0
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "2c6ee262-381d506f-b14ee63b-047c4fc7",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W sill 1",
+			"position": [
+				-25.0,
+				3.875,
+				48.0
+			],
+			"size": [
+				0.625,
+				0.125,
+				2.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#4B5563",
+			"id": "d960b25d-841396b0-d9f66a17-0374a74b",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot W sill 2",
+			"position": [
+				-25.0,
+				3.875,
+				52.0
+			],
+			"size": [
+				0.625,
+				0.125,
+				2.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#3A3F47",
+			"id": "5515947d-de621655-4e1427ba-d8d8a505",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot roof",
+			"position": [
+				-15.0,
+				6.0,
+				50.0
+			],
+			"size": [
+				20.75,
+				0.25,
+				14.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#3A3F47",
+			"id": "c64730ba-4d2e0bbd-5087d821-8aaacbec",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot parapet S",
+			"position": [
+				-15.0,
+				6.25,
+				42.625
+			],
+			"size": [
+				20.75,
+				0.75,
+				0.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#3A3F47",
+			"id": "8937e159-f608395f-69175e77-60346993",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot parapet N",
+			"position": [
+				-15.0,
+				6.25,
+				57.375
+			],
+			"size": [
+				20.75,
+				0.75,
+				0.25
+			],
+			"visible": true
+		},
+		{
+			"color": "#3A3F47",
+			"id": "3641f72a-a351850c-31b711ba-61111ab9",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot parapet W",
+			"position": [
+				-25.375,
+				6.25,
+				50.0
+			],
+			"size": [
+				0.25,
+				0.75,
+				14.75
+			],
+			"visible": true
+		},
+		{
+			"color": "#3A3F47",
+			"id": "b8227cb7-685efc36-78045bca-0fad5b8d",
+			"kind": "block",
+			"locked": false,
+			"name": "Depot parapet E",
+			"position": [
+				-4.625,
+				6.25,
+				50.0
+			],
+			"size": [
+				0.25,
+				0.75,
+				14.75
+			],
+			"visible": true
+		}
+	],
+	"kind": "map",
+	"name": "Untitled Map",
+	"version": 1
+}

@@ -56,6 +56,10 @@ const DEFAULT_PORT := 7777
 const MAX_PLAYERS := 8  # 1 host + 7 clients
 const CONNECT_TIMEOUT_SEC := 5.0
 const MAX_NAME_LEN := 16
+## Client slots. NetManager's create_server() uses MAX_PLAYERS - 1 clients
+## for this same total (1 host + 7 clients) and is the authoritative limit;
+## the standalone fallback below must match it.
+const MAX_CLIENTS := MAX_PLAYERS - 1
 
 ## Map keys MUST mirror Main.MAPS in scripts/core/main.gd (Main is not a
 ## class_name, so the menu cannot read it directly — keep in sync).
@@ -79,6 +83,11 @@ var _player_name := "PLAYER"
 var _players: Dictionary = {}
 var _discovery: LanDiscovery
 var _host_id := ""
+var _host_port := DEFAULT_PORT  # the port actually hosted (spinner value)
+# True only when THIS menu created the ENet peer (NetManager absent).
+# Otherwise NetManager owns the peer and its leave() must tear it down.
+var _peer_owned_by_menu := false
+var _disconnect_queued := false  # a deferred teardown is pending
 
 # --- UI refs (built in code, main_menu.gd style) ---
 var _name_edit: LineEdit
@@ -246,6 +255,8 @@ func _build() -> void:
 	root.add_child(_browse_panel)
 	_build_host_panel(_browse_panel)
 	_build_join_panel(_browse_panel)
+	if _port_spin != null:
+		_port_spin.value_changed.connect(_on_port_changed)
 	_join_panel.visible = false
 
 	# --- Lobby view (hidden until hosted/joined) ---
@@ -380,6 +391,18 @@ func _build_join_panel(parent: Control) -> void:
 	_join_button = _menu_button("JOIN GAME")
 	_join_button.pressed.connect(_on_join_pressed)
 	vb.add_child(_join_button)
+
+
+## The HOST button advertises (and uses) the chosen port.
+func _on_port_changed(_value: float) -> void:
+	if _host_button != null:
+		_host_button.text = "HOST GAME  —  PORT %d" % _selected_port()
+
+
+func _selected_port() -> int:
+	if _port_spin == null:
+		return DEFAULT_PORT
+	return clampi(int(_port_spin.value), 1, 65535)
 
 
 func _build_lobby_panel(parent: Control) -> void:
@@ -539,31 +562,37 @@ func _result_to_error(r: Variant) -> int:
 
 func _on_host_pressed() -> void:
 	_click()
-	if _state != STATE_BROWSE or _connecting:
+	if _state != STATE_BROWSE or _connecting or _disconnect_queued:
 		return
 	_save_player_name()
 	_save_last_choices()
+	# Honour the port spinner (was: always DEFAULT_PORT, ignoring the UI).
+	var port := _selected_port()
 	var err := OK
 	var net := _net_manager()
 	if net != null and net.has_method("create_server"):
-		err = _result_to_error(net.call("create_server", DEFAULT_PORT))
+		# NetManager is the single source of the player limit: its
+		# create_server default is MAX_PLAYERS - 1 CLIENTS (8 total).
+		err = _result_to_error(net.call("create_server", port))
 	else:
 		var peer := ENetMultiplayerPeer.new()
-		err = peer.create_server(DEFAULT_PORT, MAX_PLAYERS)
+		err = peer.create_server(port, MAX_CLIENTS)
 		if err == OK:
 			multiplayer.multiplayer_peer = peer
+			_peer_owned_by_menu = true
 	if err != OK:
-		_set_status("FAILED TO HOST (PORT %d BUSY?) — TRY AGAIN" % DEFAULT_PORT)
+		_set_status("FAILED TO HOST (PORT %d BUSY?) — TRY AGAIN" % port)
 		_update_buttons()
 		return
+	_host_port = port
 	_is_host = true
 	_enter_lobby()
-	_set_status("HOSTING — WAITING FOR PLAYERS (LAN BROWSER + DIRECT IP)")
+	_set_status("HOSTING ON PORT %d — WAITING FOR PLAYERS (LAN BROWSER + DIRECT IP)" % port)
 
 
 func _on_join_pressed() -> void:
 	_click()
-	if _state != STATE_BROWSE or _connecting:
+	if _state != STATE_BROWSE or _connecting or _disconnect_queued:
 		return
 	_save_player_name()
 	_save_last_choices()
@@ -590,6 +619,7 @@ func _on_join_pressed() -> void:
 		err = peer.create_client(ip, port)
 		if err == OK:
 			multiplayer.multiplayer_peer = peer
+			_peer_owned_by_menu = true
 	if err != OK:
 		_set_status("COULD NOT CONNECT TO %s:%d — CHECK THE IP" % [ip, port])
 		_disconnect_peer()
@@ -647,7 +677,7 @@ func _broadcast_info() -> Dictionary:
 		"mode": get_selected_mode(),
 		"players": _players.size(),
 		"max_players": MAX_PLAYERS,
-		"port": DEFAULT_PORT,
+		"port": _host_port,
 		"host_id": _host_id,
 	}
 
@@ -724,11 +754,40 @@ func _leave_to_browse(reason: String) -> void:
 	lobby_updated.emit([])
 
 
+## Close the connection. When NetManager owns the peer, route the teardown
+## through it (NetManager.leave also nulls ITS `_peer`, so is_online()
+## can never stay true after the menu leaves). The standalone fallback
+## closes the peer the menu created itself.
 func _disconnect_peer() -> void:
+	# A peer this menu created itself is closed here. One created by
+	# NetManager must go through NetManager.leave(), or NetManager's
+	# `_peer` stays non-null and is_online() lies after leaving.
+	if not _peer_owned_by_menu:
+		var net := _net_manager()
+		if net != null and net.has_method("leave") and net.has_method("is_online") \
+				and bool(net.call("is_online")):
+			net.call("leave")
+			return
+	_peer_owned_by_menu = false
 	var peer: MultiplayerPeer = multiplayer.multiplayer_peer
 	if peer != null:
 		peer.close()
 	multiplayer.multiplayer_peer = null
+
+
+## Godot pitfall: never mutate multiplayer_peer synchronously from a
+## MultiplayerAPI signal handler (the API is mid-poll). Signal handlers
+## defer here; direct UI/process paths may call _disconnect_peer directly.
+func _disconnect_peer_deferred() -> void:
+	if _disconnect_queued:
+		return
+	_disconnect_queued = true
+	call_deferred("_finish_deferred_disconnect")
+
+
+func _finish_deferred_disconnect() -> void:
+	_disconnect_queued = false
+	_disconnect_peer()
 
 
 # --- MultiplayerAPI signal handlers (ground truth for the lobby) -----------
@@ -779,7 +838,8 @@ func _on_connection_failed() -> void:
 	if _match_started:
 		return
 	_connecting = false
-	_disconnect_peer()
+	# Deferred: this runs inside a MultiplayerAPI signal handler.
+	_disconnect_peer_deferred()
 	_set_status("CONNECTION FAILED — HOST UNREACHABLE")
 	_update_buttons()
 
@@ -790,7 +850,9 @@ func _on_server_disconnected() -> void:
 		_set_status("HOST DISCONNECTED")
 		return
 	if _state == STATE_LOBBY:
-		_leave_to_browse("HOST LEFT — RETURNED TO MENU")
+		# Deferred: _leave_to_browse -> _disconnect_peer mutates the peer,
+		# which is illegal while the MultiplayerAPI is polling this signal.
+		call_deferred("_leave_to_browse", "HOST LEFT — RETURNED TO MENU")
 
 
 # --- Name / ready RPCs (require the same node path on every peer) -----------
@@ -818,6 +880,11 @@ func _rpc_roster(roster: Dictionary) -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_set_ready(peer_id: int, ready: bool) -> void:
 	if not multiplayer.is_server():
+		return
+	# A peer may only change ITS OWN ready flag. Without this check any
+	# client could flip everyone's ready state (and force a roster
+	# broadcast per packet).
+	if multiplayer.get_remote_sender_id() != peer_id:
 		return
 	if _players.has(peer_id):
 		var entry: Dictionary = _players[peer_id]
