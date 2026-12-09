@@ -545,6 +545,16 @@ static func _ensure_event(action: String, ev_dict: Dictionary) -> void:
 	if not _has_matching(action, ev_dict):
 		var ev := dict_to_event(ev_dict)
 		if ev != null:
+			# MouseCapture owns the mouse-button bindings of fire/ads/
+			# grapple: while it reports them erased (menu open / focus
+			# click suppression), a default or saved mouse event must
+			# NOT be resurrected here — re-adding fire's MB1 would
+			# silently re-arm click-to-fire in menus. The only path
+			# back is MouseCapture.restore_mouse_bindings().
+			if ev is InputEventMouseButton \
+					and (action == "fire" or action == "ads" or action == "grapple") \
+					and MouseCapture.mouse_bindings_erased():
+				return
 			InputMap.action_add_event(action, ev)
 
 

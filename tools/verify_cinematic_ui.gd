@@ -25,7 +25,7 @@ func run() -> void:
 	menu._close_mode_select()
 	menu._on_options()
 	var settings = menu.find_child("SettingsTabs", true, false)
-	check(settings != null and settings.get_tab_count() == 3, "settings has Audio, Display and Controls")
+	check(settings != null and settings.get_tab_count() == 6, "settings has six tabs (Audio, Display, Controls + three more)")
 	settings.current_tab = 2
 	await settle()
 	check(settings.get_current_tab() == 2, "settings opens on the requested page")
@@ -65,7 +65,13 @@ func run() -> void:
 	stats.queue_free()
 	await settle()
 	main.start_sp_mode("tdm")
-	await settle()
+	# Mode start is asynchronous: poll until Main reaches PLAYING
+	# (bounded) instead of assuming a fixed 4-frame settle is enough.
+	var frames := 0
+	while main.state != main.State.PLAYING and frames < 3600:
+		await process_frame
+		frames += 1
+	check(main.state == main.State.PLAYING, "tdm reaches PLAYING before the pause assertions")
 	main.toggle_pause()
 	check(main._pause_menu.find_child("SceneArt", true, false) == null, "pause overlays the actual match instead of replacing its view")
 	main.quit_to_menu()

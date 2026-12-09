@@ -115,7 +115,7 @@ func _run() -> void:
 	for name in ["studio_animation_test.tscn", "studio_weapon_test.tscn", "studio_character_test.tscn"]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://" + name))
 	_check(Node.get_orphan_node_ids().is_empty(), "no orphaned content nodes")
-	print("Studio content checks: %d failure(s)" % failures)
+	print("STUDIO CONTENT SUMMARY: %d failure(s)" % failures)
 	call_deferred("_finish")
 
 func _finish() -> void:
@@ -124,4 +124,8 @@ func _finish() -> void:
 func _check(condition: bool, label: String) -> void:
 	if not condition:
 		failures += 1
+		# The suite runner recognises failures by their FAIL: line;
+		# push_error alone ("ERROR: ...") is invisible to it, which
+		# let real failures pass as "no verdict" before.
+		printerr("FAIL: ", label)
 		push_error(label)

@@ -363,6 +363,13 @@ func _ready() -> void:
 	position = Vector3(0, -60, 0)
 
 
+func _exit_tree() -> void:
+	# _ready() lists every enemy in the static registry; leaving the
+	# tree (freed with the run's map on quit_to_menu) must unlist it,
+	# or the registry fills with freed instances across runs.
+	EnemyBase.all.erase(self)
+
+
 # --- subclass hooks -------------------------------------------------------
 func _configure() -> void:
 	pass

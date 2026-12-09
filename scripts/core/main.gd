@@ -257,6 +257,18 @@ func _begin_deploy(params: Dictionary) -> void:
 
 ## Instant per-kind prep: free menu/select screens, set mode + map keys.
 func _deploy_prep(params: Dictionary) -> void:
+	# Dual-touch invariant (verify_emulate_mouse_safety): _run_deploy
+	# wires the player at the "player" stage but the HUD — whose
+	# _init_mouse_capture/_sync_mouse_mode first establishes gameplay
+	# mouse state — only exists from the "systems" stage. Without this
+	# call the coroutine runs frames with a live armed player while the
+	# menu's emulate_mouse_from_touch=true and unerased mouse bindings
+	# are still in effect (a tap could fire). Setting gameplay state
+	# here is safe: the loading screen takes no input, _fail_deploy /
+	# quit_to_menu restore menu state via MouseCapture.set_menu(), and
+	# the HUD's per-frame _sync_mouse_mode() re-derives the correct
+	# state (incl. the loading screen's Ready beat) once it exists.
+	MouseCapture.set_gameplay()
 	var kind: String = str(params.get("kind", "deploy"))
 	if kind == "mp":
 		if _mp_menu != null:
@@ -574,6 +586,12 @@ func _wire_modes() -> bool:
 	add_child(_modes)
 	if _modes.has_signal("tdm_match_ended") and not _modes.is_connected("tdm_match_ended", _on_tdm_match_ended):
 		_modes.connect("tdm_match_ended", _on_tdm_match_ended)
+	if _modes.has_signal("mode_won") and not _modes.is_connected("mode_won", _on_mode_won):
+		_modes.connect("mode_won", _on_mode_won)
+	if _modes.has_signal("endless_run_over") and not _modes.is_connected("endless_run_over", _on_endless_run_over):
+		_modes.connect("endless_run_over", _on_endless_run_over)
+	if _modes.has_signal("survival_run_over") and not _modes.is_connected("survival_run_over", _on_survival_run_over):
+		_modes.connect("survival_run_over", _on_survival_run_over)
 	var ok := true
 	if _modes.has_method("start"):
 		ok = bool(_modes.call("start", GameModeManager.selected_mode))
@@ -581,6 +599,11 @@ func _wire_modes() -> bool:
 		push_warning("FORGEFALL: mode '%s' refused to start — returning to menu." % GameModeManager.selected_mode)
 		quit_to_menu()
 		return false
+	# ZombiesMode is a child of the mode manager (its start() adds it);
+	# its run-over signal has no other listener — route it to the menu.
+	for child in _modes.get_children():
+		if child.has_signal("zombies_run_over") and not child.is_connected("zombies_run_over", _on_zombies_run_over):
+			child.connect("zombies_run_over", _on_zombies_run_over)
 	return true
 
 
@@ -965,7 +988,8 @@ func _on_net_match_ended(_winner_team: int, result: Dictionary) -> void:
 		text += "\nALPHA %d  —  %d BRAVO" % [int(scores[0]), int(scores[1])]
 	_show_mp_result(text)
 	await get_tree().create_timer(4.0).timeout
-	_end_net_match_to_menu()
+	if state == State.PLAYING:
+		_end_net_match_to_menu()
 
 
 ## Bot TDM over: show the result briefly, then tear the match down
@@ -980,6 +1004,37 @@ func _on_tdm_match_ended(winner_team: int, result: Dictionary) -> void:
 			text = "%s WINS\nALPHA %d  —  %d BRAVO" % [
 				"ALPHA" if winner_team == 0 else "BRAVO",
 				int(scores[0]), int(scores[1])]
+	_show_mp_result(text)
+	await get_tree().create_timer(4.0).timeout
+	if state == State.PLAYING:
+		quit_to_menu()
+
+
+## SP run over (Domination won, Endless / Survival death, Zombies
+## wipe): show the result briefly, then tear the run down back to
+## the main menu (same shape as the TDM end path above).
+func _on_mode_won(_mode_name: String, score: int) -> void:
+	_run_over("VICTORY\nSCORE %d" % score)
+
+
+func _on_endless_run_over(score: int, best: int, is_new_best: bool) -> void:
+	var text := "RUN OVER\nSCORE %d — BEST %d" % [score, best]
+	if is_new_best:
+		text += "\nNEW BEST"
+	_run_over(text)
+
+
+func _on_survival_run_over(score: int) -> void:
+	_run_over("RUN OVER\nSCORE %d" % score)
+
+
+func _on_zombies_run_over() -> void:
+	_run_over("RUN OVER")
+
+
+func _run_over(text: String) -> void:
+	if state != State.PLAYING:
+		return
 	_show_mp_result(text)
 	await get_tree().create_timer(4.0).timeout
 	if state == State.PLAYING:

@@ -15,7 +15,7 @@
 #     row; SP + MP mode selects list the right entries with the right
 #     AVAILABLE / NOT AVAILABLE states; TD setup opens + backs out;
 #     unimplemented entries fail gracefully (status, never a crash).
-#  4. Picker: traversal dropdown (3 options) alongside weapons.
+#  4. Picker: traversal dropdown (4 options) alongside weapons.
 #  5. Bot TDM: start with a chosen loadout traversal, 2 allies + 3
 #     enemies, scoring (incl. friendly-fire = no score), player-death
 #     attribution, bot respawn, match ends at the score limit with a
@@ -132,7 +132,12 @@ func _process(_delta: float) -> bool:
 				_frame = 0
 				_phase = 6
 		6:
-			if _frame >= 5:
+			# Mode start is asynchronous (map + mode build spans
+			# frames): poll until Main reports PLAYING (state 1)
+			# instead of asserting the live run after a fixed
+			# 5-frame settle. The bound still runs the checks so a
+			# mode that never starts fails them honestly.
+			if _frame >= 5 and (int(_main.get("state")) == 1 or _frame >= 3600):
 				_check_live_tdm()
 				_phase = 7
 				_frame = 0
@@ -208,8 +213,8 @@ func _check_loadouts() -> void:
 	for pair in opts:
 		if pair is Array and (pair as Array).size() >= 2:
 			ids.append(str((pair as Array)[0]))
-	_check("traversal options are exactly grapple/jetpack/portal",
-		ids == ["grapple", "jetpack", "portal"])
+	_check("traversal options are exactly grapple/jetpack/portal/none",
+		ids == ["grapple", "jetpack", "portal", "none"])
 	_check("default active traversal is grapple",
 		str(store.call("get_active_traversal")) == "grapple")
 	_check("get_active_traversal_tool alias matches",
@@ -286,7 +291,7 @@ func _check_picker() -> void:
 	var trav_sel := _picker.find_child("TraversalSelect", true, false) as OptionButton
 	_check("picker has TRAVERSAL dropdown", trav_sel != null)
 	if trav_sel != null:
-		_check("traversal dropdown has exactly 3 options", trav_sel.item_count == 3)
+		_check("traversal dropdown has exactly 4 options", trav_sel.item_count == 4)
 		_check("traversal dropdown lists Grapple Hook / Jetpack / Portal Gun",
 			trav_sel.get_item_text(0) == "Grapple Hook"
 			and trav_sel.get_item_text(1) == "Jetpack"

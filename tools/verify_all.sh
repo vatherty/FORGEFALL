@@ -12,6 +12,14 @@
 # "No verdict" matters: a suite that crashes before printing its summary is
 # a failure, not a skip. Environment-dependent suites may print SKIP lines of
 # their own; that is their business, not this runner's.
+#
+# Runner-level repairs (2026-12-08 triage): an import pass runs before the
+# suites (a stale/missing .godot cache is an environment failure, not a
+# code failure); verify_netcode.gd is routed through verify_netcode.sh
+# (it needs two real processes); verify_settings.gd and
+# verify_screen_effects.gd get the isolated XDG_DATA_HOME dirs their own
+# headers demand; verify_studio_linked.gd is excluded (a parameterised
+# helper for studio/verify_asset_pipeline.gd, not a zero-arg suite).
 set -uo pipefail
 
 PROJ=""
@@ -46,6 +54,17 @@ if [ "${#SUITES[@]}" -eq 0 ]; then
     exit 2
 fi
 
+# Excluded from the generic enumeration: verify_studio_linked.gd takes
+# two user args (map path + expected index count) from
+# studio/verify_asset_pipeline.gd. Run with zero args it can only
+# quit(1) silently — a guaranteed false failure.
+KEPT=()
+for s in "${SUITES[@]}"; do
+    [ "$s" = "tools/verify_studio_linked.gd" ] && continue
+    KEPT+=("$s")
+done
+SUITES=("${KEPT[@]}")
+
 if [ -n "$FILTER" ]; then
     FILTERED=()
     for s in "${SUITES[@]}"; do
@@ -59,6 +78,17 @@ if [ "$LIST_ONLY" -eq 1 ]; then
     exit 0
 fi
 
+# Import pass before any suite runs: suites load imported resources,
+# and a checkout whose .godot import cache is stale or missing fails
+# them for environment reasons (missing .ctex/.scn files), not code
+# reasons. One pass up front makes the cache a runner guarantee.
+echo "== import pass =="
+timeout -k 5 "$TIMEOUT_SEC" "$GODOT" --headless --path "$PROJ" --import >/dev/null 2>&1
+import_rc=$?
+if [ "$import_rc" -ne 0 ]; then
+    echo "WARNING: import pass exited $import_rc — continuing; suites will surface any real import errors" >&2
+fi
+
 echo "== FORGEFALL verification suites (${#SUITES[@]}) =="
 echo "godot: $(command -v "$GODOT")"
 
@@ -69,11 +99,25 @@ for suite in "${SUITES[@]}"; do
     res="res://${suite}"
     name="${suite#tools/}"
     out_file="$(mktemp)"
+    # Per-suite invocation repairs: verify_netcode.gd needs two real
+    # processes (host + client), so it routes through its shell
+    # harness; verify_settings.gd / verify_screen_effects.gd refuse
+    # to run against real user data by design and get the isolated
+    # XDG_DATA_HOME dirs their headers document.
+    suite_env=()
+    case "$name" in
+        verify_settings.gd) suite_env=(XDG_DATA_HOME=/tmp/forge-settings-verification) ;;
+        verify_screen_effects.gd) suite_env=(XDG_DATA_HOME=/tmp/forge-effects-verification) ;;
+    esac
     # -k is REQUIRED: Godot here may be launched through a wrapper (Flatpak),
     # and a plain TERM to the wrapper does not reach the sandboxed godot-bin
     # child. Without it a slow suite leaves an orphan that starves every
     # later suite and turns one timeout into a cascade.
-    timeout -k 5 "$TIMEOUT_SEC" "$GODOT" --headless --path "$PROJ" --script "$res" >"$out_file" 2>&1
+    if [ "$name" = "verify_netcode.gd" ]; then
+        timeout -k 5 "$TIMEOUT_SEC" env GODOT="$GODOT" "${suite_env[@]}" bash "$PROJ/tools/verify_netcode.sh" >"$out_file" 2>&1
+    else
+        timeout -k 5 "$TIMEOUT_SEC" env "${suite_env[@]}" "$GODOT" --headless --path "$PROJ" --script "$res" >"$out_file" 2>&1
+    fi
     rc=$?
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
         # Belt and braces: kill the sandboxed child by its unique script path

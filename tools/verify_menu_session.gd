@@ -14,7 +14,12 @@ func run() -> void:
 	await process_frame
 	for mode in ["tdm", "tower_defense", "zombies", "tdm"]:
 		check(main.start_sp_mode(mode), "start " + mode)
-		await physics_frame
+		# Mode start is asynchronous: poll until PLAYING (bounded)
+		# before pausing, instead of a single physics frame.
+		var frames := 0
+		while main.state != main.State.PLAYING and frames < 600:
+			await physics_frame
+			frames += 1
 		main.toggle_pause()
 		check(paused and main.state == main.State.PAUSED and main._pause_menu.visible, "pause screen visible: " + mode)
 		main._pause_menu.toggle_pause()

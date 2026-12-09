@@ -96,6 +96,18 @@ func _initialize() -> void:
 
 
 func _process(_delta: float) -> bool:
+	# NOTE (suite repair): _sync_mouse_mode() dedups per Engine frame
+	# (hud.gd: same frame + same blocked value = no-op), and this
+	# harness's _process reads state before the HUD's own per-frame
+	# sync has run. So after each explicit _sync_mouse_mode() call,
+	# the requested-mode / bindings assertions move to the NEXT step;
+	# tree-state assertions (paused, menu visible/hidden/exists) keep
+	# their original same-step timing, because resume paths free the
+	# pause menu deferred and a later step would read it as gone.
+	# The game-start assertion needs one extra settle step: at boot
+	# the HUD's _ready sync consumes the frame's dedup slot BEFORE
+	# Main's boot set_menu() lands, so capture is only applied by the
+	# HUD's next-frame sync.
 	_frame += 1
 	match _frame:
 		1:
@@ -114,13 +126,14 @@ func _process(_delta: float) -> bool:
 			# PLAYING without start_game(); on the real Deploy path the
 			# HUD sync establishes gameplay capture once the run starts.
 			_hud.call("_sync_mouse_mode")
-			_check("game start -> requested CAPTURED + bindings present",
-				_requested_captured() and not _bindings_erased())
+		2:
 			var wd: Variant = _hud.get("_mouse_watchdog")
 			_check("mouse watchdog exists + PROCESS_MODE_ALWAYS",
 				wd != null and wd is Node and (wd as Node).process_mode == Node.PROCESS_MODE_ALWAYS)
 			_check("Main in game_root group", _main.is_in_group("game_root"))
-		2:
+		3:
+			_check("game start -> requested CAPTURED + bindings present",
+				_requested_captured() and not _bindings_erased())
 			# --- Forge open via HUD -> VISIBLE + bindings erased.
 			_hud.call("_open_forge", true)
 			_check("Forge open (HUD) -> requested VISIBLE + bindings erased",
@@ -133,7 +146,7 @@ func _process(_delta: float) -> bool:
 			click.pressed = true
 			click.position = Vector2(100, 100)
 			Input.parse_input_event(click)
-		3:
+		4:
 			_check("menu click does not set fire just_pressed", not Input.is_action_just_pressed("fire"))
 			# --- Forge close via the REAL X button (CloseButton.pressed -> close()).
 			_press_x_button()
@@ -158,22 +171,24 @@ func _process(_delta: float) -> bool:
 			# --- Pause close via pause_menu.toggle_pause() (Resume-equivalent).
 			_pause_menu().call("toggle_pause")
 			_hud.call("_sync_mouse_mode")
-			_check("pause close (Resume) -> requested CAPTURED + bindings present",
-				_requested_captured() and not _bindings_erased())
 			_check("pause close -> tree running + pause menu hidden",
 				not paused and _pause_menu() != null and not _pause_menu().visible)
+		5:
+			_check("pause close (Resume) -> requested CAPTURED + bindings present",
+				_requested_captured() and not _bindings_erased())
 			# Harness cleanup: mirror Main.resume() (frees menu, state PLAYING).
 			_main.call("resume")
 			# resume() queue_frees the menu (deferred): state asserts now,
 			# freed-ness asserts at the top of the next frame.
 			_check("Main.resume cleanup -> state PLAYING",
 				int(_main.get("state")) == 1)
-		4:
+		6:
 			_check("prior pause menu freed (deferred queue_free completed)",
 				_pause_menu() == null)
 			# --- ESC in gameplay via the REAL handler: Main._unhandled_input.
 			_main.call("_unhandled_input", _esc_pause_event())
 			_hud.call("_sync_mouse_mode")
+		7:
 			_check("ESC in gameplay -> requested VISIBLE + bindings erased",
 				not _requested_captured() and _bindings_erased())
 			_check("ESC in gameplay -> pause open (tree paused + menu visible + Main PAUSED)",
@@ -187,14 +202,15 @@ func _process(_delta: float) -> bool:
 			# _unhandled_input never double-toggles on hardware.
 			_pause_menu().call("_input", _esc_cancel_event())
 			_hud.call("_sync_mouse_mode")
-			_check("ESC in pause -> requested CAPTURED + bindings present",
-				_requested_captured() and not _bindings_erased())
 			_check("ESC in pause -> pause closed (tree running + menu hidden)",
 				not paused and _pause_menu() != null and not _pause_menu().visible)
+		8:
+			_check("ESC in pause -> requested CAPTURED + bindings present",
+				_requested_captured() and not _bindings_erased())
 			_main.call("resume")
 			_check("ESC round-trip cleanup -> Main PLAYING",
 				int(_main.get("state")) == 1)
-		5:
+		9:
 			_check("prior pause menu freed (deferred queue_free completed)",
 				_pause_menu() == null)
 			# --- ESC while Forge is open: pause opens UNDER Forge, mode stays VISIBLE.
@@ -202,6 +218,7 @@ func _process(_delta: float) -> bool:
 			_check("Forge open (pre-ESC) -> requested VISIBLE", not _requested_captured())
 			_main.call("_unhandled_input", _esc_pause_event())
 			_hud.call("_sync_mouse_mode")
+		10:
 			_check("ESC with Forge open -> requested VISIBLE + bindings erased + pause open + Forge still open",
 				not _requested_captured() and _bindings_erased() and paused
 				and _pause_menu() != null and _pause_menu().visible and _forge.visible)
@@ -209,10 +226,11 @@ func _process(_delta: float) -> bool:
 			# --- ESC in pause with Forge still open: pause closes, mode STAYS VISIBLE.
 			_pause_menu().call("_input", _esc_cancel_event())
 			_hud.call("_sync_mouse_mode")
-			_check("ESC in pause with Forge open -> requested VISIBLE (NOT recaptured) + bindings erased",
-				not _requested_captured() and _bindings_erased())
 			_check("ESC in pause with Forge open -> pause closed, Forge still open",
 				not paused and not _pause_menu().visible and _forge.visible)
+		11:
+			_check("ESC in pause with Forge open -> requested VISIBLE (NOT recaptured) + bindings erased",
+				not _requested_captured() and _bindings_erased())
 			# --- Forge X close with no pause -> CAPTURED.
 			_press_x_button()
 			_check("Forge X close after ESC round-trip -> requested CAPTURED + bindings present",
@@ -220,7 +238,7 @@ func _process(_delta: float) -> bool:
 			_main.call("resume")
 			_check("Forge+ESC cleanup -> Main PLAYING",
 				int(_main.get("state")) == 1)
-		6:
+		12:
 			_check("prior pause menu freed (deferred queue_free completed)",
 				_pause_menu() == null)
 			# --- Focus-out (alt-tab) -> VISIBLE + erased + pending.
@@ -240,7 +258,7 @@ func _process(_delta: float) -> bool:
 			fclick.pressed = true
 			fclick.position = Vector2(100, 100)
 			Input.parse_input_event(fclick)
-		7:
+		13:
 			_check("focus click (recapture click) does NOT set fire just_pressed",
 				not Input.is_action_just_pressed("fire"))
 			_check("focus click restored bindings + cleared pending",
@@ -253,7 +271,7 @@ func _process(_delta: float) -> bool:
 			real.pressed = true
 			real.position = Vector2(100, 100)
 			Input.parse_input_event(real)
-		8:
+		14:
 			_check("genuine click after recapture DOES set fire", Input.is_action_just_pressed("fire"))
 			_check("genuine click leaves bindings present", not _bindings_erased())
 			# --- Mouse-motion LOOK contract: add_look converts radians once.
@@ -286,7 +304,7 @@ func _process(_delta: float) -> bool:
 			# --- HUD freed (quit-to-menu) -> VISIBLE + bindings present.
 			_hud.queue_free()
 			_hud = null
-		9:
+		15:
 			_check("HUD freed (quit to menu) -> requested VISIBLE + bindings present",
 				not _requested_captured() and not _bindings_erased())
 			print("WINVERIFY: %d passed, %d failed" % [_pass, _fail])

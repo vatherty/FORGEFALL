@@ -25,6 +25,7 @@ signal domination_point_changed(point_name: String, owned: bool)
 signal domination_score_changed(score: int)
 signal mode_won(mode: String, score: int)
 signal endless_run_over(score: int, best: int, is_new_best: bool)
+signal survival_run_over(score: int)
 signal tdm_match_ended(winner_team: int, result: Dictionary)
 
 ## Mode registry (Gameplay Rework — menu + TDM worker).
@@ -492,10 +493,17 @@ func _on_player_died() -> void:
 			endless_run_over.emit(score, best, is_new)
 			if is_inside_tree() and get_node_or_null("/root/Progression") != null: get_node_or_null("/root/Progression").report_event("endless_run_over", {"score": score, "best": best, "is_new_best": is_new, "wave": Game.wave})
 			_stop_waves()
+		"survival":
+			running = false
+			var score: int = Game.score
+			_announce("RUN OVER", "SCORE %d — WAVE %d" % [score, Game.wave])
+			Sfx.play_2d("killstreak_ready")
+			survival_run_over.emit(score)
+			_stop_waves()
 		"tdm":
 			pass  # BotTDM owns player death (attribution + redeploy)
 		_:
-			pass  # survival keeps the shipped KIA behaviour (no respawn)
+			pass  # other modes keep the shipped KIA behaviour (no respawn)
 
 
 func _do_respawn() -> void:

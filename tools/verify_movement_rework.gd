@@ -62,6 +62,10 @@ var _wj_max_y := 0.0
 var _wj_tap := false
 var _wj_hold_gain := 0.0
 var _wj_tap_gain := 0.0
+# TAP release timing (phase 7): physics-frame bookkeeping so the release
+# lands on a physics step after the wall jump fires (see phase 7).
+var _wj_press_frame := -1  # physics frame count when TAP jump was pressed
+var _wj_armed_frame := -1  # first physics frame the cut flag was seen armed
 # Ground-jump control.
 var _gj_state := 0
 var _gj_y0 := 0.0
@@ -290,8 +294,15 @@ func _process(delta: float) -> bool:
 					_wj_state = 0
 					_phase = 7
 		7:
-			# WALL-JUMP TAP: small hop. Attach, tap jump (release next
-			# frame), measure apex — must be clearly below the hold apex.
+			# WALL-JUMP TAP: small hop. Attach, tap jump, measure apex —
+			# must be clearly below the hold apex. The release must land
+			# on a physics step AFTER the wall jump fires: a press and a
+			# release issued from consecutive idle frames can fall inside
+			# the SAME physics-step input window, where the player's cut
+			# check runs before the wall-jump branch arms the cut flag —
+			# the release then reads as stale and tap == hold. So after
+			# pressing, poll across physics frames until the cut flag is
+			# armed, then release on a following physics step.
 			if _wj_state == 0:
 				_wj_state = 1
 				_wj_tap = true
@@ -301,6 +312,8 @@ func _process(delta: float) -> bool:
 			elif _wj_state == 1:
 				if _player.get("_wallrunning") == true:
 					_press("jump")
+					_wj_press_frame = Engine.get_physics_frames()
+					_wj_armed_frame = -1
 					_wj_state = 2
 				elif _phase_time > 2.0:
 					_check(false, "wall-jump TAP: wall-run attached within 2 s")
@@ -308,19 +321,33 @@ func _process(delta: float) -> bool:
 					_wj_state = 0
 					_phase = 8
 			elif _wj_state == 2:
-				# Release on the frame AFTER the press: the cut fires in
-				# _update_jump when it sees the release while still rising.
-				_release("jump")
+				# Wait until the wall jump has actually fired (the cut
+				# flag is armed by the wall-jump branch), then release on
+				# a FOLLOWING physics step: the cut fires in _update_jump
+				# when it sees the release while still rising. Bounded:
+				# if the flag never arms within 30 physics frames,
+				# release anyway — the gain checks below then fail
+				# honestly instead of hanging.
+				if _player.get("_walljump_cut_armed") == true:
+					if _wj_armed_frame < 0:
+						_wj_armed_frame = Engine.get_physics_frames()
+					elif Engine.get_physics_frames() > _wj_armed_frame:
+						_release("jump")
+						_wj_state = 3
+				elif Engine.get_physics_frames() - _wj_press_frame > 30:
+					_release("jump")
+					_wj_state = 3
+			elif _wj_state == 3:
 				if _player.get("_wallrunning") == false:
 					_wj_y0 = _player.position.y
 					_wj_max_y = _wj_y0
-					_wj_state = 3
+					_wj_state = 4
 				elif _phase_time > 3.0:
 					_check(false, "wall-jump TAP: jump fired within 3 s")
 					_release_all()
 					_wj_state = 0
 					_phase = 8
-			elif _wj_state == 3:
+			elif _wj_state == 4:
 				_wj_max_y = maxf(_wj_max_y, _player.position.y)
 				if bool(_player.call("is_on_floor")) or _phase_time > 4.0:
 					_wj_tap_gain = _wj_max_y - _wj_y0

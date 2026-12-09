@@ -261,12 +261,12 @@ func _initialize() -> void:
 		_check("version_pc.json parses", typeof(manifest) == TYPE_DICTIONARY)
 		if typeof(manifest) == TYPE_DICTIONARY:
 			var md: Dictionary = manifest
-			_check("manifest version_code 49", int(md.get("version_code", -1)) == 49)
-			_check("manifest version_name 0.6.10", str(md.get("version_name", "")) == "0.6.10")
+			_check("manifest version_code 50", int(md.get("version_code", -1)) == 50)
+			_check("manifest version_name 0.6.11", str(md.get("version_name", "")) == "0.6.11")
 			_check("manifest windows_url follows Pages naming",
-				str(md.get("windows_url", "")).ends_with("forgefall-v0.6.10-windows.zip"))
+				str(md.get("windows_url", "")).ends_with("forgefall-v0.6.11-windows.zip"))
 			_check("manifest linux_url follows Pages naming",
-				str(md.get("linux_url", "")).ends_with("forgefall-v0.6.10-linux.zip"))
+				str(md.get("linux_url", "")).ends_with("forgefall-v0.6.11-linux.zip"))
 			_check("manifest changelog non-empty", not str(md.get("changelog", "")).is_empty())
 			for os_name in ["Windows", "Linux"]:
 				var parsed: Dictionary = _pc_script.call("parse_manifest", manifest_text.to_utf8_buffer(), os_name)

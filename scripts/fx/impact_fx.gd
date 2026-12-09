@@ -38,7 +38,13 @@ static func _tree() -> SceneTree:
 
 
 static func _ensure(tree: SceneTree) -> bool:
-	if _root != null and not is_instance_valid(_root):
+	# Validity is the only reliable test: a freed instance compares
+	# == null in GDScript, so "_root != null and not valid" can never
+	# fire for a dead root (quit_to_menu frees it with the old scene) —
+	# the stale pool entries would survive into the rebuild below and
+	# _next_entry/_play would drive freed MeshInstance3Ds. Same guard
+	# as DebrisPool._lazy_init().
+	if not is_instance_valid(_root):
 		_root = null
 		_pool.clear()
 		_landing_bound = false

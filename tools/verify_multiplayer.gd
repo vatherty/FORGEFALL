@@ -97,6 +97,9 @@ var _puppet_dmg: Array = []
 var _puppet_died := false
 var _puppet_respawned: Array = []
 var _puppet_stage := 0
+## Backup of the user://player_class.json save TRIPLE while the
+## fighter class fixture is pinned (see _pin_fighter_class_fixture).
+var _class_fixture_backup := {}
 # --- Phase 4 state (LanDiscovery) ---
 var _disc_bcast: Node = null
 var _disc_listen: Node = null
@@ -556,6 +559,11 @@ func _puppet_snap_and_damage() -> void:
 		and (_puppet.global_position as Vector3).is_equal_approx(Vector3(3, 1, 3)),
 		"B: apply_respawn restores HP 100, shows the puppet, moves to spawn")
 	_check(_puppet_respawned.size() == 1, "B: apply_respawn emits respawned")
+	# Class fixture: the real player restores its class from
+	# user://player_class.json on spawn, and a leftover non-fighter
+	# save (a wizard's HP math) poisons the health expectation below.
+	# Pin fighter before the fake player spawns; restore after.
+	_pin_fighter_class_fixture()
 	# Local shim: invisible, no visuals, gathers real-player state.
 	_shim = _np_script.new()
 	_shim.call("setup", 1, "Host", true)
@@ -591,7 +599,41 @@ func _puppet_snap_and_damage() -> void:
 	_puppet = null
 	_shim = null
 	_fake_player = null
+	_restore_class_fixture()
 	_puppet_stage = 3
+
+
+## The player-class save is a SaveFile TRIPLE (primary/.bak/.tmp):
+## erasing only the primary lets the .bak resurrect a stale class, so
+## back up and restore all three. The pin goes through the game's own
+## save API (PlayerClasses.save_class) so the fixture is exactly what
+## a real fighter selection would write.
+func _class_save_paths() -> Array:
+	var base := OS.get_user_data_dir().path_join("player_class.json")
+	return [base, base + ".bak", base + ".tmp"]
+
+
+func _pin_fighter_class_fixture() -> void:
+	_class_fixture_backup.clear()
+	for p in _class_save_paths():
+		_class_fixture_backup[p] = FileAccess.get_file_as_string(p) if FileAccess.file_exists(p) else null
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+	var classes := load("res://scripts/progression/classes.gd") as GDScript
+	if classes != null and classes.has_method("save_class"):
+		classes.call("save_class", "fighter")
+
+
+func _restore_class_fixture() -> void:
+	for p in _class_save_paths():
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+		var content: Variant = _class_fixture_backup.get(p)
+		if content != null:
+			var f := FileAccess.open(p, FileAccess.WRITE)
+			if f != null:
+				f.store_string(str(content))
+	_class_fixture_backup.clear()
 
 # --- Phase 4: LanDiscovery ---------------------------------------------------
 

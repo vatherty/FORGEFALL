@@ -354,10 +354,15 @@ func _check_open_state() -> void:
 		var floor_px := UiScale.scaled_size(48.0, vp)
 		_check(fire.size.x >= floor_px - 0.01 and fire.size.y >= floor_px - 0.01,
 			"%s: touch FIRE size %s >= UiScale floor %.1f" % [tag, fire.size, floor_px])
-		_check(fire.get_theme_font_size("font_size")
-				== UiScale.scaled_font(24.0, vp),
-			"%s: touch FIRE font == UiScale(24) = %d" % [tag,
-				UiScale.scaled_font(24.0, vp)])
+		# Touch FIRE font: the touch layer's OWN formula
+		# (touch_controls._place_buttons): maxi(14, int(base_font * k
+		# * 0.8)) with k measured against a 1280x720 reference — it
+		# deliberately does NOT use UiScale.scaled_font.
+		var k := clampf(minf(vp.x / 1280.0, vp.y / 720.0), 0.65, 1.8)
+		var want_fire := maxi(14, int(24.0 * k * 0.8))
+		_check(fire.get_theme_font_size("font_size") == want_fire,
+			"%s: touch FIRE font == touch formula maxi(14, int(24*k*0.8)) = %d (got %d)"
+			% [tag, want_fire, fire.get_theme_font_size("font_size")])
 	else:
 		_check(false, "%s: touch FIRE button found" % tag)
 	# Record samples for the cross-resolution monotonicity checks.

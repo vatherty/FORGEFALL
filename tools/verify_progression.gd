@@ -237,12 +237,18 @@ func _free_inst(inst: Object) -> void:
 
 
 func _backup_user_file(path: String) -> void:
-	if path.is_empty() or _backups.has(path):
+	if path.is_empty():
 		return
-	if FileAccess.file_exists(path):
-		_backups[path] = _read_file(path)
-	else:
-		_backups[path] = null
+	# Back up the whole SaveFile triple: probes erase all three files
+	# (see _clear_save_file), so all three must be restorable —
+	# otherwise a restore would silently drop the user's .bak fallback.
+	for candidate in [path, path + ".bak", path + ".tmp"]:
+		if _backups.has(candidate):
+			continue
+		if FileAccess.file_exists(candidate):
+			_backups[candidate] = _read_file(candidate)
+		else:
+			_backups[candidate] = null
 
 
 func _restore_user_files() -> void:
@@ -269,11 +275,16 @@ func _restore_user_file(path: String) -> void:
 ## ABSOLUTE value must start from a clean file, because worker
 ## implementations auto-load on _ready and auto-save on mutation — a
 ## "fresh" instance otherwise inherits the previous probe's state).
+## SaveFile keeps a PAIR (+ temp): deleting only the primary lets the
+## .bak fallback resurrect the very state this clear exists to isolate
+## (a stale wizard player-class save poisoned three suites this way),
+## so erase the whole triple — the same semantics as SaveFile.erase().
 func _clear_save_file(path: String) -> void:
 	if path.is_empty():
 		return
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(path)
+	for candidate in [path, path + ".bak", path + ".tmp"]:
+		if FileAccess.file_exists(candidate):
+			DirAccess.remove_absolute(candidate)
 
 
 ## First user:// save path mentioned in a worker's source (their SAVE_PATH).

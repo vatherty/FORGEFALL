@@ -24,10 +24,14 @@
 #   N3. Legit damage: client request_damage(host, 25) -> host HP 75.
 #   N4. Oversized damage clamped: request_damage(host, 9999, headshot)
 #       -> host HP 0, died, killer kills == 1, score == 150 (headshot).
-#   N5. Respawn: request_respawn -> host HP back to 100.
+#   N5. Respawn: the dead host request_respawn()s itself (self-service
+#       by design) -> host HP back to 100.
 #   N8. Factory + hitbox: client calls create_network_player(1, false)
 #       and hitbox.take_damage(10) (the real WeaponBase path) ->
-#       host HP 90 via a validated request, never a local apply.
+#       host HP 75 via a validated request, never a local apply. The
+#       client's 10 is ignored BY DESIGN: the host derives damage from
+#       the reported weapon's Arsenal stats (the puppet displays "ar7",
+#       base damage 25), so the applied/broadcast amount is 25, not 10.
 #   N6. State convergence: client's fake body moves 0 -> 10 m on X over
 #       1 s; host puppet ends within 0.60 m of (10, 1, 0).
 #   N7. Disconnect: client leave() -> host emits player_left, puppet
@@ -71,6 +75,17 @@ var _joined_events: Array = []
 var _factory_puppet = null
 var _factory_fired := false
 var _state_t := 0.0
+
+# N1 host name-poll state (phase 3): the joiner's entry starts with a
+# placeholder name; the real name arrives via a separate announce RPC.
+var _n1_joined := false
+var _n1_name_t := 0.0
+# N5 host self-respawn latch (phase 7).
+var _n5_requested := false
+# N7 host disconnect state (phase 10): player_left observed, plus the
+# bounded wait for the spawner-side queue_free() to flush.
+var _n7_left_seen := false
+var _n7_free_wait := 0.0
 
 
 func _check(name: String, cond: bool, detail: String = "") -> void:
@@ -139,7 +154,7 @@ func _host_tick(delta: float) -> void:
 		2:
 			_host_setup()
 		3:
-			_host_wait_join()
+			_host_wait_join(delta)
 		4:
 			_host_fake_window()
 		5:
@@ -149,11 +164,14 @@ func _host_tick(delta: float) -> void:
 		7:
 			_host_wait_respawn()
 		8:
-			_host_wait_damage(10.0, false, "N8 hitbox take_damage")
+			# N8 expects the HOST-DERIVED amount: the client sent 10 via
+			# the hitbox, but the host ignores client amounts and derives
+			# 25 from the puppet's displayed ar7 (arsenal.gd base damage).
+			_host_wait_damage(25.0, false, "N8 hitbox take_damage")
 		9:
 			_host_wait_converge()
 		10:
-			_host_wait_leave()
+			_host_wait_leave(delta)
 		11:
 			_finish()
 
@@ -204,9 +222,10 @@ func _host_run_interp(delta: float) -> void:
 
 
 func _host_setup() -> void:
-	_net = NetManagerScript.new()
-	_net.name = "NetManager"
-	root.add_child(_net)
+	# Drive the NetManager AUTOLOAD: RPCs address by node path, and the
+	# autoload owns /root/NetManager. A freshly-instantiated copy gets
+	# auto-renamed by the tree (@Node@N) and every RPC to it is dropped.
+	_net = root.get_node("NetManager")
 	_net.player_joined.connect(_on_host_joined)
 	_net.player_left.connect(_on_left)
 	_net.damage_applied.connect(_on_damage)
@@ -231,13 +250,21 @@ func _on_host_joined(peer_id: int, player_name: String) -> void:
 	_net.register_puppet(peer_id, _puppet)
 
 
-func _host_wait_join() -> void:
+func _host_wait_join(delta: float) -> void:
 	if _net.players.size() >= 2:
-		_check("N1 handshake: host sees 2 players", _net.players.size() == 2)
-		_check("N1 handshake: host sees ClientPlayer",
-			_net.get_player_name(_client_id) == "ClientPlayer")
-		_damage_events.clear()
-		_advance(4)
+		if not _n1_joined:
+			_n1_joined = true
+			_check("N1 handshake: host sees 2 players", _net.players.size() == 2)
+		# The joiner's table entry is created with a placeholder name
+		# ("Player %d") on peer-connect; the client's real name arrives
+		# via a separate announce RPC. Poll for it (bounded ~5 s)
+		# instead of sampling once in the join tick.
+		_n1_name_t += delta
+		if _net.get_player_name(_client_id) == "ClientPlayer" or _n1_name_t > 5.0:
+			_check("N1 handshake: host sees ClientPlayer",
+				_net.get_player_name(_client_id) == "ClientPlayer")
+			_damage_events.clear()
+			_advance(4)
 	elif _phase_t > 6.0:
 		_check("N1 handshake (timeout)", false,
 			"host players=%d" % _net.players.size())
@@ -275,8 +302,11 @@ func _host_wait_damage(expected_amount: float, expect_died: bool, label: String)
 				_check("N4 oversized clamped: killer score == 150 (headshot)",
 					int(info.get("score", -1)) == 150)
 			elif label.begins_with("N8"):
-				_check("N8 hitbox take_damage: host HP 90 via validated request",
-					_net.get_hp(1) == 90.0, "(got %.1f)" % _net.get_hp(1))
+				# HP 75, not 90: the host applied its own derived 25
+				# (ar7), overriding the client's requested 10 — that
+				# override is the anti-cheat behaviour under test.
+				_check("N8 hitbox take_damage: host HP 75 via validated request",
+					_net.get_hp(1) == 75.0, "(got %.1f)" % _net.get_hp(1))
 			_damage_events.clear()
 			if label.begins_with("N3"):
 				_advance(6)
@@ -291,6 +321,15 @@ func _host_wait_damage(expected_amount: float, expect_died: bool, label: String)
 
 
 func _host_wait_respawn() -> void:
+	if not _n5_requested:
+		_n5_requested = true
+		# request_respawn() is self-service by design: the DEAD player
+		# calls it on their own manager (net_manager.gd request_respawn
+		# -> host respawns local_id / the RPC sender). The dead player
+		# in N5 is the host itself (peer 1, HP 0 after N4), so the
+		# host asks here — the living client asking would target the
+		# wrong peer and be refused.
+		_net.request_respawn()
 	if _respawn_events.has(1):
 		_check("N5 respawn: host HP back to 100", _net.get_hp(1) == 100.0)
 		_respawn_events.clear()
@@ -315,21 +354,40 @@ func _host_wait_converge() -> void:
 		_advance(10)
 
 
-func _host_wait_leave() -> void:
-	if _left_events.has(_client_id):
-		_check("N7 disconnect: host emitted player_left", true)
-		_check("N7 disconnect: host player table back to 1",
-			_net.players.size() == 1)
-		_check("N7 disconnect: puppet unregistered", _net.get_puppet(_client_id) == null)
+func _host_wait_leave(delta: float) -> void:
+	if not _n7_left_seen:
+		if _left_events.has(_client_id):
+			_n7_left_seen = true
+			_check("N7 disconnect: host emitted player_left", true)
+			_check("N7 disconnect: host player table back to 1",
+				_net.players.size() == 1)
+			_check("N7 disconnect: puppet unregistered", _net.get_puppet(_client_id) == null)
+			# Spawner contract (net_manager.gd header, integration step
+			# 4): NetManager never frees puppets — on player_left the
+			# SPAWNER unregisters + frees. Production does this in
+			# NetMatch._on_nm_player_left (net_match.gd); this suite
+			# plays spawner — it created and registered the puppet in
+			# _on_host_joined, and no NetMatch exists in this process —
+			# so the suite frees it here, exactly like production.
+			if _puppet != null and is_instance_valid(_puppet):
+				_puppet.queue_free()
+			_n7_free_wait = 0.0
+		elif _phase_t > 6.0:
+			_check("N7 disconnect (timeout, left=%s)" % str(_left_events), false)
+			_advance(11)
+		return
+	# Poll for the deferred free to flush (bounded ~2 s): queue_free()
+	# deletes at end of frame, so sampling is_instance_valid in the
+	# same SceneTree iteration the player_left signal fired would
+	# always read "still valid" even in production.
+	_n7_free_wait += delta
+	if _puppet == null or not is_instance_valid(_puppet) or _n7_free_wait > 2.0:
 		_check("N7 disconnect: puppet freed",
 			_puppet == null or not is_instance_valid(_puppet))
 		_check("N7 disconnect: host match still online", _net.is_online())
 		_net.leave()
 		_check("N7 disconnect: host offline after leave", not _net.is_online())
 		_check("N7 disconnect: host tables empty", _net.players.is_empty())
-		_advance(11)
-	elif _phase_t > 6.0:
-		_check("N7 disconnect (timeout, left=%s)" % str(_left_events), false)
 		_advance(11)
 
 
@@ -352,7 +410,9 @@ func _client_tick(delta: float) -> void:
 		6:
 			_client_factory()
 		70:
-			_client_wait_damage(10.0, false, "N8 hitbox take_damage")
+			# Same host-derived expectation as the host side: 25 (ar7),
+			# not the 10 the client asked for.
+			_client_wait_damage(25.0, false, "N8 hitbox take_damage")
 		7:
 			_client_state(delta)
 		8:
@@ -362,9 +422,9 @@ func _client_tick(delta: float) -> void:
 
 
 func _client_setup() -> void:
-	_net = NetManagerScript.new()
-	_net.name = "NetManager"
-	root.add_child(_net)
+	# Drive the NetManager AUTOLOAD (see _host_setup): RPCs address by
+	# node path, and only the autoload sits at /root/NetManager.
+	_net = root.get_node("NetManager")
 	_net.damage_applied.connect(_on_damage)
 	_net.kill_confirmed.connect(_on_kill)
 	_net.player_respawned.connect(_on_respawn)
@@ -426,12 +486,17 @@ func _client_wait_damage(expected_amount: float, expect_died: bool, label: Strin
 				_check("N4 oversized clamped: client mirror HP 0", _net.get_hp(1) == 0.0)
 				_check("N4 oversized clamped: client mirror score 150",
 					int(_net.get_score_info(_client_id).get("score", -1)) == 150)
-				_net.request_respawn()
+				# N5: the CLIENT does not request the respawn —
+				# request_respawn() is self-service (the host respawns
+				# the SENDER and refuses the living), and the dead
+				# player here is the host. The host process asks its
+				# own manager in its phase 7; this side just waits for
+				# the broadcast in phase 5.
 				_damage_events.clear()
 				_advance(5)
 			else:
-				_check("N8 hitbox take_damage: client mirror HP 90",
-					_net.get_hp(1) == 90.0, "(got %.1f)" % _net.get_hp(1))
+				_check("N8 hitbox take_damage: client mirror HP 75",
+					_net.get_hp(1) == 75.0, "(got %.1f)" % _net.get_hp(1))
 				_damage_events.clear()
 				_state_t = 0.0
 				_advance(7)

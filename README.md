@@ -4,7 +4,7 @@ Voxel-styled tactical FPS for Android, Linux, Windows, and Web, built in **Godot
 
 License: **MIT** (see [`LICENSE`](LICENSE)) — Colin's default; use it, fork it, mod it. The map editor, **FORGEFALL Studio**, lives in [`studio/`](studio/) and can also be driven by external AI agents (Claude, Codex, and friends) over MCP — see [`tools/STUDIO_MCP.md`](tools/STUDIO_MCP.md).
 
-**Version note:** the current release is **v0.6.10** with **version code 49**. The display name and the updater's version code are different numbers on purpose: the in-game updater compares the code, so the code never goes backwards. Do not "reset" the code to match the display name — that would brick updates for existing installs. Keep `export_presets.cfg` (`version/code`, `version/name`) and `Tuning.FALLBACK_VERSION_CODE` in sync when you ship.
+**Version note:** the current release is **v0.6.11** with **version code 50**. The display name and the updater's version code are different numbers on purpose: the in-game updater compares the code, so the code never goes backwards. Do not "reset" the code to match the display name — that would brick updates for existing installs. Keep `export_presets.cfg` (`version/code`, `version/name`) and `Tuning.FALLBACK_VERSION_CODE` in sync when you ship.
 
 ---
 
@@ -15,9 +15,9 @@ Prebuilt builds live on the updates site: **https://vatherty.github.io/Forgefall
 | Platform | File | Install |
 |----------|------|---------|
 | Web | — | Play in the browser, no install: **https://vatherty.github.io/Forgefall-updates/play/** |
-| Android | `forgefall-v0.6.10-debug.apk` | Download on the phone, open it, allow install from that source once, confirm the single native system "Install update?" dialog. |
-| Windows | `forgefall-v0.6.10-windows.zip` | Unzip anywhere, run `forgefall.exe` (`forgefall.console.exe` shows a console for logs). |
-| Linux | `forgefall-v0.6.10-linux.zip` | Unzip, run `./forgefall.sh` (or `chmod +x forgefall` and run the binary). |
+| Android | `forgefall-v0.6.11-debug.apk` | Download on the phone, open it, allow install from that source once, confirm the single native system "Install update?" dialog. |
+| Windows | `forgefall-v0.6.11-windows.zip` | Unzip anywhere, run `forgefall.exe` (`forgefall.console.exe` shows a console for logs). |
+| Linux | `forgefall-v0.6.11-linux.zip` | Unzip, run `./forgefall.sh` (or `chmod +x forgefall` and run the binary). |
 
 After the first install, the game checks for updates on launch and offers Download → Install from inside the game (Android: one native system dialog; PC: a helper script swaps the files and relaunches). No account, no launcher.
 
@@ -79,6 +79,15 @@ The **Chat** tab sits next to Create, and it is the **same session** as the one 
 - **No silent fallback.** If the LLM call fails, or no key is configured, you get a visible error — never a quietly substituted template mod. (The Forge console's offline keyword parser is the one explicit exception, and it is labeled as offline.)
 - **Your key stays on your device.** Enter it in-game (Forge → key entry); it is stored only in the device's `user://forge_config.json` and is never in this repo, never in a screenshot-safe place, never transmitted anywhere except the DeepSeek API call itself.
 - **Updates are integrity-checked before they run.** Both updaters require an https URL on an allowlisted host and a SHA-256 digest in the manifest for the current platform (`windows_sha256` / `linux_sha256` for PC, `apk_sha256` for Android); the downloaded archive is hashed and a mismatch is deleted before anything is extracted or executed. A manifest without a digest is refused. Residual risk is stated in `scripts/core/update_integrity.gd`: a fully compromised update site can change the digest too — that would need an offline signing key, which this project does not have.
+
+## What's new in v0.6.11
+
+- **Fixed a bug from the second match onward** where kills could stop counting and waves would never clear.
+- **Survival, Endless, Zombies and Domination runs now end properly** with a results screen and a way back to the menu, instead of leaving you stuck when the run ends.
+- **Fixed impact and explosion effects glitching** after quitting to the menu and starting again.
+- **The stats screen now fits the Steam Deck's 1280×800 screen** — every button reachable.
+- **Fixed menu clicks being able to fire your weapon** after mouse bindings were erased.
+- **Mouse controls now lock from the first frame** when deploying into a match.
 
 ## What's new in v0.6.10
 

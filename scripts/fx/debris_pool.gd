@@ -35,7 +35,20 @@ static var _phys_mat: PhysicsMaterial = null
 
 
 static func _lazy_init() -> void:
-	if _holder != null and is_instance_valid(_holder):
+	if not is_instance_valid(_holder):
+		# Never built, or the holder died with the previous run's
+		# scene (quit_to_menu frees it) and every pooled body died
+		# with it — drop the stale statics before rebuilding, same
+		# guard as ImpactFX._ensure(). NOTE: a freed instance
+		# compares == null in GDScript, so a plain "_holder != null"
+		# check can never detect the dead holder; validity is the
+		# only reliable test. Without this, burst() drives freed
+		# bodies from the second match onward.
+		_holder = null
+		_pool.clear()
+		_active.clear()
+		_tweens.clear()
+	if _holder != null:
 		return
 	var loop := Engine.get_main_loop()
 	if not (loop is SceneTree):
@@ -115,13 +128,31 @@ static func _kill_tween(body: RigidBody3D) -> void:
 
 
 static func _next_body() -> RigidBody3D:
+	# Prune freed bodies while scanning — never trust the arrays
+	# blindly (a stale entry is what broke burst() after a
+	# quit_to_menu teardown). Prune BY POSITION: erase()/has()
+	# reject a freed instance in a typed array, so a freed entry
+	# can never be removed by value.
+	var i := _pool.size() - 1
+	while i >= 0:
+		if not is_instance_valid(_pool[i]):
+			_pool.remove_at(i)
+		i -= 1
+	i = _active.size() - 1
+	while i >= 0:
+		if not is_instance_valid(_active[i]):
+			_active.remove_at(i)
+		i -= 1
 	for b in _pool:
-		if is_instance_valid(b) and not _active.has(b):
+		if not _active.has(b):
 			return b
-	# Cap hit: steal the oldest active cube.
-	var oldest: RigidBody3D = _active.pop_front()
-	_deactivate_body(oldest)
-	return oldest
+	# Cap hit: steal the oldest live active cube.
+	while not _active.is_empty():
+		var oldest: RigidBody3D = _active.pop_front()
+		if is_instance_valid(oldest):
+			_deactivate_body(oldest)
+			return oldest
+	return _make_body()
 
 
 static func _deactivate_body(body: RigidBody3D) -> void:

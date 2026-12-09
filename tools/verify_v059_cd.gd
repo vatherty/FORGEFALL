@@ -37,6 +37,10 @@
 # Isolation: user://mods/ + user://mods_enabled.json +
 # user://chat_session.json are backed up to user://_v059_verify_backup_*
 # at start, wiped for the run, and restored in _cleanup() on EVERY exit.
+# The player-class save (user://player_class.json, a SaveFile triple
+# with .bak/.tmp) is backed up the same way, erased, and pinned to
+# fighter for the run: the player restores its class on spawn, and a
+# leftover wizard save changes its HP math and poisons section (3).
 extends SceneTree
 
 var _fails := 0
@@ -55,6 +59,8 @@ var _chat_backup_abs := ""
 var _had_mods := false
 var _had_enabled := false
 var _had_chat := false
+var _class_abs := ""
+var _class_backup_abs := ""
 
 # Runtime-loaded game scripts (never static references — see header).
 var _creator_script: GDScript = null
@@ -119,7 +125,7 @@ func _process(_delta: float) -> bool:
 			if not _enemy.has_method("activate") or not _enemy.has_method("take_damage"):
 				_check(false, "enemy exposes activate + take_damage (scripts compiled clean)")
 				_cleanup()
-				print("VERIFY_V059: %d passed, %d failed" % [_passes, _fails])
+				print("V059 CD SUMMARY: %d passed, %d failed" % [_passes, _fails])
 				quit(1)
 				return false
 			_enemy.call("activate", Vector3(0, 0, 0), 1, {})
@@ -135,13 +141,13 @@ func _process(_delta: float) -> bool:
 			if not _player.has_method("take_damage"):
 				_check(false, "player exposes take_damage (scripts compiled clean)")
 				_cleanup()
-				print("VERIFY_V059: %d passed, %d failed" % [_passes, _fails])
+				print("V059 CD SUMMARY: %d passed, %d failed" % [_passes, _fails])
 				quit(1)
 				return false
 			_test_player_take_damage()
 			_test_existing_hooks()
 			_cleanup()
-			print("VERIFY_V059: %d passed, %d failed" % [_passes, _fails])
+			print("V059 CD SUMMARY: %d passed, %d failed" % [_passes, _fails])
 			quit(1 if _fails > 0 else 0)
 	return false
 
@@ -492,6 +498,22 @@ func _backup_and_stage() -> void:
 		DirAccess.remove_absolute(_enabled_abs)
 	if FileAccess.file_exists(_chat_abs):
 		DirAccess.remove_absolute(_chat_abs)
+	# Player-class save: back up the whole SaveFile triple, erase it
+	# (deleting only the primary would let the .bak resurrect a stale
+	# class), then pin fighter via the game's own save API so the
+	# section (3) player spawns with deterministic HP math.
+	_class_abs = _user_dir.path_join("player_class.json")
+	_class_backup_abs = _user_dir.path_join("_v059_verify_backup_class.json")
+	for suffix in ["", ".bak", ".tmp"]:
+		var bak: String = _class_backup_abs + str(suffix)
+		if FileAccess.file_exists(bak):
+			DirAccess.remove_absolute(bak)
+		if FileAccess.file_exists(_class_abs + suffix):
+			_copy_file(_class_abs + suffix, bak)
+			DirAccess.remove_absolute(_class_abs + suffix)
+	var classes_script := load("res://scripts/progression/classes.gd") as GDScript
+	if classes_script != null and classes_script.has_method("save_class"):
+		classes_script.call("save_class", "fighter")
 	_loader_script.call("rescan")
 
 
@@ -518,6 +540,15 @@ func _cleanup() -> void:
 			DirAccess.remove_absolute(_chat_backup_abs)
 	elif FileAccess.file_exists(_chat_abs):
 		DirAccess.remove_absolute(_chat_abs)
+	# Player-class save: drop the fighter fixture (whole triple) and
+	# restore whichever of the backed-up files existed before the run.
+	if not _class_abs.is_empty():
+		for suffix in ["", ".bak", ".tmp"]:
+			if FileAccess.file_exists(_class_abs + suffix):
+				DirAccess.remove_absolute(_class_abs + suffix)
+			if FileAccess.file_exists(_class_backup_abs + suffix):
+				_copy_file(_class_backup_abs + suffix, _class_abs + suffix)
+				DirAccess.remove_absolute(_class_backup_abs + suffix)
 	_loader_script.call("rescan")
 
 

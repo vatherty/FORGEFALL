@@ -401,12 +401,15 @@ func _build() -> void:
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 16)
+	content.add_theme_constant_override("separation", 8)
 	scroll.add_child(content)
-	StencilStyle.section_header(content, "SERVICE RECORD")
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 12
-	content.add_child(gap)
+	var hdr := StencilStyle.section_header(content, "SERVICE RECORD")
+	# One-screen budget (1280x800): the shared 46px section title is
+	# more vertical spend than this screen can afford alongside the
+	# metrics + progression + details blocks, so the title is capped
+	# locally — the actions row must stay above the 800px fold.
+	if hdr.get_child_count() > 0 and hdr.get_child(0) is Label:
+		(hdr.get_child(0) as Label).add_theme_font_size_override("font_size", 34)
 	var metrics := HBoxContainer.new()
 	metrics.add_theme_constant_override("separation", 32)
 	content.add_child(metrics)
@@ -415,7 +418,7 @@ func _build() -> void:
 	_metric_accuracy = _metric(metrics, "ACCURACY")
 	# Progression: level / XP + cosmetic equipping. Same one-scroll page.
 	var prog_box := VBoxContainer.new()
-	prog_box.add_theme_constant_override("separation", 6)
+	prog_box.add_theme_constant_override("separation", 4)
 	content.add_child(prog_box)
 	var prog_head := Label.new()
 	StencilStyle.apply_body(prog_head, 24, StencilStyle.ORANGE, 3)
@@ -430,7 +433,7 @@ func _build() -> void:
 	StencilStyle.apply_body(_prog_next, 18, StencilStyle.GOLD, 2)
 	prog_box.add_child(_prog_next)
 	_prog_kinds = VBoxContainer.new()
-	_prog_kinds.add_theme_constant_override("separation", 12)
+	_prog_kinds.add_theme_constant_override("separation", 6)
 	prog_box.add_child(_prog_kinds)
 	_prog_status = Label.new()
 	# Zero-height hint: kept as the node other code binds to, but the line
@@ -441,7 +444,7 @@ func _build() -> void:
 	_details_box = details
 	details.custom_minimum_size.x = 600
 	details.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	details.add_theme_constant_override("separation", 16)
+	details.add_theme_constant_override("separation", 8)
 	content.add_child(details)
 	_lifetime_label = _section(details, "COMBAT SUMMARY", "")
 	_weapons_label = _section(details, "WEAPON RECORD", "")
@@ -455,7 +458,7 @@ func _build() -> void:
 	content.add_child(actions)
 	var back := Button.new()
 	back.text = "‹  BACK"
-	back.custom_minimum_size = Vector2(160, 52)
+	back.custom_minimum_size = Vector2(160, 44)
 	StencilStyle.navigation_button(back)
 	back.pressed.connect(_on_back_pressed)
 	actions.add_child(back)
@@ -519,7 +522,11 @@ func _apply_scale() -> void:
 		_details_box.custom_minimum_size.x = minf(600, maxf(280, vp.x - 96))
 	for metric in [_metric_kills, _metric_wins, _metric_accuracy]:
 		if metric != null:
-			metric.add_theme_font_size_override("font_size", clampi(int(vp.x * 0.05), 32, 64))
+			# Cap by viewport HEIGHT as well as width: at 1280x800 the
+			# width term alone yields 64 and the hero row's height then
+			# pushes the actions row below the one-screen fold.
+			metric.add_theme_font_size_override("font_size",
+				clampi(mini(int(vp.x * 0.05), int(vp.y * 0.07)), 32, 64))
 	for l in _section_labels:
 		if is_instance_valid(l):
 			l.add_theme_font_size_override("font_size", StencilStyle.menu_font(22, vp))

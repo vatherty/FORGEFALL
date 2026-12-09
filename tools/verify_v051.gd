@@ -1,13 +1,15 @@
 # verify_v051.gd — headless consolidated checks for the v0.5.1 fix round.
 # Usage: godot --headless --path <project> --script res://tools/verify_v051.gd
 # Fixes covered:
-#   1. emulate_mouse_from_touch=false; `fire` keeps its desktop mouse binding.
+#   1. Project default emulate_mouse_from_touch=true (MouseCapture owns
+#      the runtime toggling); `fire` keeps its desktop mouse binding.
 #   2. HUD layout: hint hidden, minimap hidden when UAV inactive (full
 #      rect geometry was verified 60/60 across 5 sizes by the fix worker).
 #   3. Shadow map 2048 + sun bias values.
 #   4. Ammo + health pickups collect on the real player.
 #   5. Grapple rope/spark scales stay thin (0.06 / 0.18).
-#   6. Forge menu opens with no keyboard focus; LineEdit FOCUS_CLICK.
+#   6. Forge menu opens with the tab bar focused and no text field
+#      focused; LineEdit FOCUS_ALL (UiScale.prepare_menu ruling).
 #   7. MIC fallback toasts + unknown prompt ("knife") shows suggestions.
 # Exit 0 = all checks pass; any FAIL prints and exits 1.
 extends SceneTree
@@ -148,8 +150,8 @@ func _process(_delta: float) -> bool:
 
 func _check_fix1() -> void:
 	_check(ProjectSettings.get_setting(
-		"input_devices/pointing/emulate_mouse_from_touch") == false,
-		"fix 1: emulate_mouse_from_touch is false")
+		"input_devices/pointing/emulate_mouse_from_touch") == true,
+		"fix 1: project default emulate_mouse_from_touch is true (runtime toggling is MouseCapture's job)")
 	var has_mouse := false
 	for ev in InputMap.action_get_events("fire"):
 		if ev is InputEventMouseButton \
@@ -241,8 +243,8 @@ func _check_fix6_fix7() -> void:
 		_menu.call("open")
 		var prompt = _menu.get("_prompt_input")
 		if prompt != null:
-			_check(int(prompt.get("focus_mode")) == Control.FOCUS_CLICK,
-				"fix 6: Forge prompt LineEdit focus_mode is FOCUS_CLICK")
+			_check(int(prompt.get("focus_mode")) == Control.FOCUS_ALL,
+				"fix 6: Forge prompt LineEdit focus_mode is FOCUS_ALL after open (UiScale.prepare_menu ruling, 2026-12-02)")
 		else:
 			_check(false, "fix 6: Forge prompt LineEdit exists")
 		var vp := root.get_viewport()
